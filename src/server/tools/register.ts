@@ -2,8 +2,9 @@ import { readFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { OpenAIUiResourceMetadata, OpenAIUiToolMetadata } from "@openai/mcp-extensions/server";
 import {
-  getStudyInput, getStudyOutput, panelStudyInput, panelStudyOutput, showStudyInput, showStudyOutput, tableSections,
-  type GetStudyInput, type PanelStudyInput, type ShowStudyInput,
+  getStudyInput, getStudyOutput, panelSourcePageInput, panelSourcePageOutput, panelStudyInput, panelStudyOutput,
+  showStudyInput, showStudyOutput, tableSections,
+  type GetStudyInput, type PanelSourcePageInput, type PanelStudyInput, type ShowStudyInput,
 } from "../../shared/study-results.js";
 import { roundModelFigure, studySummaryForModel } from "../../shared/study-presentation.js";
 import { ToolError } from "../errors.js";
@@ -61,7 +62,7 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
     const { data, maquette } = await studies.panel({ project_id, scenario_id });
     return {
       ...success({ summary: studySummaryForModel(data.summary), scenario_id: data.scenario_id }, "Opened the Faisabilis study panel."),
-      _meta: { summary: data.summary, maquette, files: data.files },
+      _meta: { summary: data.summary, rules: data.rules, maquette, files: data.files },
     };
   }));
 
@@ -75,5 +76,17 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
   }, tool(async (input: PanelStudyInput) => {
     const { data, maquette } = await studies.panel(input);
     return { ...success(data, "Loaded the Faisabilis study option."), _meta: { maquette } };
+  }));
+
+  server.registerTool("panel_source_page", {
+    title: "Read a cited page",
+    description: "Use this when the Faisabilis panel opens a citation and needs its source page and quote highlight.",
+    inputSchema: panelSourcePageInput,
+    outputSchema: panelSourcePageOutput,
+    annotations: readOnly,
+    _meta: { ui: { visibility: ["app"] } },
+  }, tool(async (input: PanelSourcePageInput) => {
+    const { data, image } = await studies.sourcePage(input);
+    return { ...success(data, "Loaded the cited page."), _meta: { image } };
   }));
 }

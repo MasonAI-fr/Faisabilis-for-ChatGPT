@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { readConfig } from "../src/server/config.js";
 import { createFaisabilisServer } from "../src/server/http.js";
-import { getStudyOutput, panelStudyOutput, showStudyOutput } from "../src/shared/study-results.js";
+import { getStudyOutput, panelSourcePageOutput, panelStudyOutput, showStudyOutput } from "../src/shared/study-results.js";
 
 async function listen(server: Server) {
   server.listen(0, "127.0.0.1");
@@ -27,6 +27,9 @@ function close(server: Server) {
 
 test("study tools keep engine citations, empty option tables and panel-only geometry", async (t) => {
   const citation = { doc: "Règlement.pdf", pdf_page: 3, quote: "  Emprise réglementée.  ", page_region: [0, 0, 1, 1] };
+  const sourceHash = "a".repeat(64);
+  const sourceImage = "data:image/png;base64,AAAA";
+  const highlights = [[5, 6, 16, 17]];
   const maquette = {
     version: "maquette-v1", origin: { x: 1, y: 2 },
     ground: { rows: 2, cols: 2, pixel_m: 1, x0: 0, y_top: 2, low_m: 2, high_m: 2, z_cm_b64: "AAAAAAAAAAA=" },
@@ -37,6 +40,9 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   const engine = createServer((req, res) => {
     paths.push(req.url ?? "");
     const json = (value: object) => res.setHeader("Content-Type", "application/json").end(JSON.stringify(value));
+    if (new URL(req.url ?? "/", "http://localhost").pathname === `/feasibility/documents/${sourceHash}/page/3`) {
+      return json({ image: sourceImage, width: 100, height: 200, highlights });
+    }
     switch (req.url) {
       case "/feasibility/projects/7":
         return json({ id: 7, status: "done", generation: 1, validation: {
@@ -54,7 +60,10 @@ test("study tools keep engine citations, empty option tables and panel-only geom
           { id: 15, name: "Option 2", metrics: { it_power_mw: 0, grid_request_mva: 9.1273658, height_m: 17.5432846 } },
         ]);
       case "/feasibility/projects/7/assets":
-        return json([{ id: 8, kind: "maquette_view_png", meta: { study_index: 0 } }, { id: 9, kind: "python_study_source_pdf" }]);
+        return json([
+          { id: 8, kind: "maquette_view_png", meta: { study_index: 0 } },
+          { id: 9, kind: "python_study_source_pdf", meta: { document_name: citation.doc, document_sha256: sourceHash } },
+        ]);
       case "/feasibility/projects/7/maquette?scenario=15":
         return json({ maquette, files: [{ kind: "maquette_view_png", download_url: "/downloads/assets/8" }] });
       case "/downloads/assets/8":
@@ -127,12 +136,26 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   assert.equal((await fetch(`${origin}/files/studies/7/9`)).status, 404);
   assert.equal((await fetch(`${origin}/files/studies/8/8`)).status, 404);
 
+  const source = await call("panel_source_page", { project_id: 7, doc: " REGLEMENT.PDF ", pdf_page: 3, quote: citation.quote });
+  assert.deepEqual(panelSourcePageOutput.parse(source.structuredContent), {
+    doc: citation.doc, pdf_page: 3, width: 100, height: 200, highlights,
+  });
+  assert.deepEqual(source._meta, { image: sourceImage });
+  const sourcePaths = () => paths.filter((path) => path.startsWith("/feasibility/documents/"));
+  const query = new URL(sourcePaths()[0]!, "http://localhost").searchParams;
+  assert.equal(query.get("quote"), citation.quote);
+  assert.equal(query.get("region"), "0,0,1,1");
+  assert.equal((await call("panel_source_page", { project_id: 7, doc: citation.doc, pdf_page: 3, quote: "Un autre texte" })).isError, true);
+  assert.equal((await call("panel_source_page", { project_id: 7, doc: "Different.pdf", pdf_page: 3 })).isError, true);
+  assert.equal(sourcePaths().length, 1);
+
   const list = await rpc("tools/list", {});
   const tools: { name: string; _meta: object }[] = list.tools;
   assert.deepEqual(tools.find((tool) => tool.name === "show_study")?._meta, {
     ui: { resourceUri: "ui://faisabilis/study-v1" }, "openai/ui": { entrypoints: [{ type: "thread" }] },
   });
   assert.deepEqual(tools.find((tool) => tool.name === "panel_study")?._meta, { ui: { visibility: ["app"] } });
+  assert.deepEqual(tools.find((tool) => tool.name === "panel_source_page")?._meta, { ui: { visibility: ["app"] } });
   const resource = (await rpc("resources/read", { uri: "ui://faisabilis/study-v1" })).contents[0];
   assert.equal(resource.mimeType, "text/html;profile=mcp-app");
   assert.deepEqual(resource._meta.ui.csp, { resourceDomains: ["https://study.example.test"], connectDomains: [] });

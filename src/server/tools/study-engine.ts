@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { EngineError } from "../engine.js";
 import { cadastralId, runStatus } from "../../shared/contracts.js";
-import { optionFigures, projectId, scenarioId, studyFileKind, studyRow } from "../../shared/study-results.js";
+import { optionFigures, pageHighlight, projectId, scenarioId, studyFileKind, studyRow } from "../../shared/study-results.js";
 
 function omitEmpty(value: unknown): unknown {
   if (typeof value === "string") return value.trim() ? value : undefined;
@@ -67,8 +67,17 @@ const runs = z.array(z.object({
 const assets = z.array(z.object({
   id: z.int().positive(),
   kind: z.string(),
-  meta: z.object({ scenario_id: scenarioId.nullish(), study_index: z.int().nonnegative().nullish() }).nullish(),
+  meta: z.object({
+    scenario_id: scenarioId.nullish(), study_index: z.int().nonnegative().nullish(),
+    document_name: z.string().nullish(), document_sha256: z.string().nullish(),
+  }).nullish(),
 }));
+
+const sourcePage = z.object({
+  image: z.string().startsWith("data:image/png;base64,"),
+  width: z.int().positive(), height: z.int().positive(),
+  highlights: z.array(pageHighlight),
+});
 
 const maquetteDelivery = z.object({
   maquette: z.unknown(),
@@ -122,6 +131,13 @@ export class StudyEngine {
 
   maquette(project: number, scenario: number) {
     return this.json(`/feasibility/projects/${project}/maquette?scenario=${scenario}`, maquetteDelivery);
+  }
+
+  sourcePage(sha256: string, page: number, quote?: string, region?: number[]) {
+    const query = new URLSearchParams();
+    if (quote !== undefined) query.set("quote", quote);
+    if (region?.length === 4 && region.every((coordinate) => coordinate >= 0 && coordinate <= 1)) query.set("region", region.join(","));
+    return this.json(`/feasibility/documents/${sha256}/page/${page}?${query}`, sourcePage);
   }
 
   async file(project: number, assetId: number): Promise<Response | undefined> {

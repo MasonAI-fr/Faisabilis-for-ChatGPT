@@ -107,12 +107,31 @@ export const showStudyOutput = getStudyOutput.pick({ summary: true, scenario_id:
 export const panelStudyOutput = getStudyOutput.pick({ summary: true, scenario_id: true, rules: true, files: true })
   .required({ files: true });
 
+export const panelSourcePageInput = z.strictObject({
+  project_id: projectId.describe("The completed study that cites this document."),
+  doc: z.string().min(1).describe("Document filename in the citation."),
+  pdf_page: z.int().positive().describe("PDF page number in the citation."),
+  quote: z.string().min(1).optional().describe("Exact French quote from the citation."),
+});
+
+export const pageHighlight = z.array(z.number()).length(4);
+export const panelSourcePageOutput = z.object({
+  doc: z.string(),
+  pdf_page: z.int().positive(),
+  width: z.int().positive(),
+  height: z.int().positive(),
+  highlights: z.array(pageHighlight),
+});
+
 export type GetStudyInput = z.infer<typeof getStudyInput>;
 export type ShowStudyInput = z.infer<typeof showStudyInput>;
 export type PanelStudyInput = z.infer<typeof panelStudyInput>;
 export type GetStudy = z.infer<typeof getStudyOutput>;
 export type ShowStudy = z.infer<typeof showStudyOutput>;
 export type PanelStudy = z.infer<typeof panelStudyOutput>;
+export type StudyRule = z.infer<typeof studyRow>;
+export type PanelSourcePageInput = z.infer<typeof panelSourcePageInput>;
+export type PanelSourcePage = z.infer<typeof panelSourcePageOutput>;
 export type StudySummary = z.infer<typeof studySummary>;
 export type StudyOption = z.infer<typeof studyOption>;
 export type StudyFile = z.infer<typeof studyFiles>[number];

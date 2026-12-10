@@ -23,38 +23,68 @@
         <dl id="plot" class="plot"></dl>
       </header>
 
+      <nav class="study-views" aria-label="Study views">
+        <button id="view-study" class="btn btn-secondary" type="button" aria-current="page">Study</button>
+        <button id="view-sources" class="btn btn-secondary" type="button">Sources</button>
+      </nav>
       <div id="options" class="options" role="tablist" aria-label="Study options"></div>
+      <p id="option-status" class="panel-status" role="status" hidden></p>
       <div id="option-panel" role="tabpanel">
-        <p id="option-status" class="panel-status" role="status" hidden></p>
-        <dl id="figures" class="figures" aria-label="Key study figures"></dl>
-        <section class="power-budget" aria-labelledby="budget-label">
-          <label id="budget-label" for="budget-value">Power the grid can give this site (MW)</label>
-          <div class="budget-controls">
-            <button id="budget-down" class="btn btn-secondary" type="button" aria-label="Decrease budget by 1 MW" disabled>−</button>
-            <input id="budget-value" class="form-control" type="number" min="0" step="any" inputmode="decimal" aria-describedby="budget-verdict">
-            <button id="budget-up" class="btn btn-secondary" type="button" aria-label="Increase budget by 1 MW">+</button>
-          </div>
-          <p id="budget-verdict" role="status" hidden></p>
-          <div class="budget-send">
-            <button id="budget-send" class="btn btn-secondary" type="button" disabled>Send to chat</button>
-            <p id="budget-send-status" role="status" hidden></p>
-          </div>
-        </section>
-        <section class="model" aria-labelledby="model-title">
-          <div class="model-header">
-            <h2 id="model-title">3D view</h2>
-            <div id="view-controls" class="view-controls" hidden>
-              <button id="top" class="btn btn-secondary" type="button">Top</button>
-              <button id="reset" class="btn btn-secondary" type="button">Reset view</button>
+        <div id="study-view">
+          <dl id="figures" class="figures" aria-label="Key study figures"></dl>
+          <section class="power-budget" aria-labelledby="budget-label">
+            <label id="budget-label" for="budget-value">Power the grid can give this site (MW)</label>
+            <div class="budget-controls">
+              <button id="budget-down" class="btn btn-secondary" type="button" aria-label="Decrease budget by 1 MW" disabled>−</button>
+              <input id="budget-value" class="form-control" type="number" min="0" step="any" inputmode="decimal" aria-describedby="budget-verdict">
+              <button id="budget-up" class="btn btn-secondary" type="button" aria-label="Increase budget by 1 MW">+</button>
             </div>
-          </div>
-          <div id="viewport" class="viewport">
-            <canvas id="model-canvas" role="img" aria-describedby="model-help" hidden></canvas>
-            <img id="model-picture" hidden alt="">
-            <p id="model-status" class="model-status" role="status" hidden></p>
-          </div>
-          <p id="model-help" class="model-help" hidden></p>
-        </section>
+            <p id="budget-verdict" role="status" hidden></p>
+            <div class="budget-send">
+              <button id="budget-send" class="btn btn-secondary" type="button" disabled>Send to chat</button>
+              <p id="budget-send-status" role="status" hidden></p>
+            </div>
+          </section>
+          <section class="model" aria-labelledby="model-title">
+            <div class="model-header">
+              <h2 id="model-title">3D view</h2>
+              <div id="view-controls" class="view-controls" hidden>
+                <button id="top" class="btn btn-secondary" type="button">Top</button>
+                <button id="reset" class="btn btn-secondary" type="button">Reset view</button>
+              </div>
+            </div>
+            <div id="viewport" class="viewport">
+              <canvas id="model-canvas" role="img" aria-describedby="model-help" hidden></canvas>
+              <img id="model-picture" hidden alt="">
+              <p id="model-status" class="model-status" role="status" hidden></p>
+            </div>
+            <p id="model-help" class="model-help" hidden></p>
+          </section>
+        </div>
+
+        <div id="sources-view" class="panel-view" hidden>
+          <section id="source-list" aria-labelledby="sources-title">
+            <h2 id="sources-title">Cited rules</h2>
+            <p id="sources-empty" class="panel-status" hidden></p>
+            <ul id="rules" class="rule-list"></ul>
+          </section>
+          <section id="source-detail" aria-labelledby="source-doc" hidden>
+            <div class="source-actions">
+              <button id="source-back" class="btn btn-secondary" type="button">Back to rules</button>
+              <button id="source-zoom" class="btn btn-secondary" type="button" aria-controls="source-scroll" hidden>Zoom in</button>
+            </div>
+            <h2 id="source-doc"></h2>
+            <p id="source-page-number" class="source-page-number"></p>
+            <p id="source-status" class="panel-status" role="status" hidden></p>
+            <div id="source-scroll" class="source-scroll" tabindex="0" aria-label="Cited page image" hidden>
+              <div id="source-paper" class="source-paper">
+                <canvas id="source-image" role="img"></canvas>
+                <div id="source-highlights" aria-hidden="true"></div>
+              </div>
+            </div>
+            <blockquote id="source-quote" lang="fr" hidden></blockquote>
+          </section>
+        </div>
       </div>
     </section>
   </main>

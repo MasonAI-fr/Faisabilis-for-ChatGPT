@@ -6,3 +6,12 @@ export function announce(node: HTMLElement, text: string) {
   node.textContent = text;
   node.hidden = !text;
 }
+import type { App } from "@modelcontextprotocol/ext-apps";
+
+export type ToolResult = Awaited<ReturnType<App["callServerTool"]>>;
+
+
+export function toolMessage(result: ToolResult, fallback: string): string {
+  const message = result.content?.find((item) => item.type === "text");
+  return message?.type === "text" ? message.text : fallback;
+}

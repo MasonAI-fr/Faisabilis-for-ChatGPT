@@ -1,5 +1,8 @@
 import { maquetteSchema } from "../../shared/maquette.js";
-import { studyFileKind, type GetStudy, type GetStudyInput, type PanelStudyInput, type StudyChoice, type StudyFile, type StudySummary } from "../../shared/study-results.js";
+import {
+  studyFileKind, type GetStudy, type GetStudyInput, type PanelSourcePageInput, type PanelStudyInput,
+  type StudyChoice, type StudyFile, type StudySummary,
+} from "../../shared/study-results.js";
 import type { Config } from "../config.js";
 import { EngineError } from "../engine.js";
 import { ToolError } from "../errors.js";
@@ -8,7 +11,12 @@ import { StudyEngine, type DataCenterTables, type StudyAsset, type StudyProject 
 
 const assetPath = /^\/files\/studies\/([1-9]\d*)\/([1-9]\d*)$/;
 const maquettePngPath = /^\/downloads\/assets\/([1-9]\d*)$/;
+const documentHash = /^[a-f0-9]{64}$/i;
 type TrackedStudy = NonNullable<ReturnType<Store["lookupStudy"]>>;
+
+function foldDocumentName(name: string): string {
+  return name.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();
+}
 
 function studyPlot(project: StudyProject, quote?: ReturnType<Store["quote"]>): StudySummary["plot"] {
   const site = project.site_resolution;
@@ -134,6 +142,37 @@ export class StudyResults {
     const maquette = maquetteSchema.safeParse(delivery?.maquette).data;
     this.remember(files);
     return { data: { summary, scenario_id, rules, files }, maquette };
+  }
+
+  async sourcePage({ project_id, doc, pdf_page, quote }: PanelSourcePageInput) {
+    const { rules } = await this.read(project_id);
+    const folded = foldDocumentName(doc);
+    const asset = (await this.engine.assets(project_id)).findLast(({ kind, meta }) => {
+      const hash = meta?.document_sha256;
+      return kind === "python_study_source_pdf" && hash && documentHash.test(hash)
+        && ((meta?.document_name && foldDocumentName(meta.document_name) === folded) || `${hash.toLowerCase()}.pdf` === folded);
+    });
+    const sha256 = asset?.meta?.document_sha256;
+    if (!sha256) throw new ToolError("This source PDF is unavailable for the study. Choose another citation.");
+
+    const name = asset?.meta?.document_name ?? doc;
+    const aliases = new Set([folded, foldDocumentName(name), `${sha256.toLowerCase()}.pdf`]);
+    const reference = rules.flatMap((row) => row.citations ?? []).find((citation) =>
+      citation.doc && aliases.has(foldDocumentName(citation.doc)) && citation.pdf_page === pdf_page
+      && (quote === undefined || citation.quote === quote));
+    if (quote !== undefined && !reference) throw new ToolError("Open the quote from the cited rule in this study.");
+
+    try {
+      const { image, width, height, highlights } = await this.engine.sourcePage(
+        sha256.toLowerCase(), pdf_page, quote === undefined ? undefined : reference?.quote, reference?.page_region,
+      );
+      return { data: { doc: name, pdf_page, width, height, highlights }, image };
+    } catch (error) {
+      if (error instanceof EngineError && [404, 409, 415].includes(error.status ?? 0)) {
+        throw new ToolError("This source page is unavailable. Return to the rules and choose another citation.");
+      }
+      throw error;
+    }
   }
 
   private fileLinks(project: number, scenarioIds: number[], options: StudySummary["options"], assets: StudyAsset[]): StudyFile[] {

@@ -3,13 +3,14 @@ import { OpenAIExtensions } from "@openai/mcp-extensions/app";
 import "@openai/mcp-extensions/app/styles.css";
 import "./styles.css";
 import type { Maquette } from "../shared/maquette.js";
-import type { PanelStudy, ShowStudy, StudyChoice, StudyFile, StudyOption, StudySummary } from "../shared/study-results.js";
+import type { PanelStudy, ShowStudy, StudyChoice, StudyFile, StudyOption, StudyRule, StudySummary } from "../shared/study-results.js";
 import { createBudgetControl, optionContext } from "./budget.js";
-import { announce, element } from "./dom.js";
+import { announce, element, toolMessage } from "./dom.js";
+import { createSources } from "./sources.js";
 import { createViewer } from "./viewer.js";
 
-type ToolResult = Awaited<ReturnType<App["callServerTool"]>>;
-type PanelMeta = { summary?: StudySummary; maquette?: Maquette; files?: StudyFile[]; studies?: StudyChoice[] };
+type PanelMeta = { summary?: StudySummary; maquette?: Maquette; files?: StudyFile[]; studies?: StudyChoice[]; rules?: StudyRule[] };
+const studyViews = ["study", "sources"] as const;
 
 const status = element("status");
 const chooser = element("study-list");
@@ -33,6 +34,7 @@ const figures = [
 
 const app = new App({ name: "Faisabilis study", version: "1.0.0" }, { availableDisplayModes: ["fullscreen"] });
 const openai = new OpenAIExtensions(app);
+const sources = createSources(app);
 let viewer: ReturnType<typeof createViewer>;
 let viewerProject: number | undefined;
 let viewerUnavailable = false;
@@ -46,6 +48,17 @@ const budget = createBudgetControl(app, openai, (project, scenario) => {
   if (scenario !== undefined) void select(project, scenario, true);
   else if (pending?.fromBudget) cancelSelection();
 }, publishContext);
+
+function showView(view: typeof studyViews[number]) {
+  for (const item of studyViews) {
+    element(`${item}-view`).hidden = item !== view;
+    const button = element(`view-${item}`);
+    if (item === view) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+}
+
+for (const view of studyViews) element(`view-${view}`).onclick = () => showView(view);
 
 function publishContext(text: string, data: Record<string, unknown>) {
   const extension = openai.modelContext;
@@ -212,7 +225,10 @@ function renderModel(project: number, maquette: Maquette | undefined, file: Stud
   showFallback();
 }
 
-function renderStudy(summary: StudySummary, scenario: number | undefined, maquette?: Maquette, files: StudyFile[] = []) {
+function renderStudy(
+  summary: StudySummary, scenario: number | undefined, maquette?: Maquette, files: StudyFile[] = [], rules: StudyRule[] = [],
+) {
+  if (active?.summary.project_id !== summary.project_id) showView("study");
   const sameTabs = active?.summary.project_id === summary.project_id && active.summary.options.length === summary.options.length
     && active.summary.options.every((option, index) => option.scenario_id === summary.options[index]?.scenario_id && option.name === summary.options[index]?.name);
   if (!sameTabs) {
@@ -234,6 +250,7 @@ function renderStudy(summary: StudySummary, scenario: number | undefined, maquet
   const option = summary.options.find(({ scenario_id }) => scenario_id === scenario);
   renderFigures(option);
   budget.setStudy(summary, scenario);
+  sources.setRules(summary.project_id, rules);
   renderModel(summary.project_id, maquette, files.find(({ kind, scenario_id }) => kind === "maquette_view_png" && scenario_id === scenario), option);
   return option;
 }
@@ -260,11 +277,6 @@ function renderChoices(studies: StudyChoice[]) {
   }
 }
 
-function toolMessage(result: ToolResult): string {
-  const message = result.content?.find((item) => item.type === "text");
-  return message?.type === "text" ? message.text : "The study could not be opened. Try again shortly.";
-}
-
 function cancelSelection() {
   requestNumber++;
   pending = undefined;
@@ -289,10 +301,11 @@ async function select(project_id: number, scenario_id?: number, fromBudget = fal
     if (request !== requestNumber) return;
     const data = result.structuredContent as PanelStudy | undefined;
     if (result.isError || !data?.summary) {
-      announce(feedback, result.isError ? toolMessage(result) : "The study data is missing. Try selecting the option again.");
+      announce(feedback, result.isError ? toolMessage(result, "The study could not be opened. Try again shortly.")
+        : "The study data is missing. Try selecting the option again.");
       return;
     }
-    const option = renderStudy(data.summary, data.scenario_id, (result._meta as PanelMeta | undefined)?.maquette, data.files);
+    const option = renderStudy(data.summary, data.scenario_id, (result._meta as PanelMeta | undefined)?.maquette, data.files, data.rules);
     if (option && !fromBudget && !budget.hasDecision()) {
       publishContext(`Selected ${option.name} in the Faisabilis study for project ${project_id}.`, { project_id, ...optionContext(option) });
     }
@@ -336,13 +349,13 @@ app.ontoolresult = (result) => {
   clearTimeout(initialResultTimer);
   cancelSelection();
   if (result.isError) {
-    announce(status, toolMessage(result));
+    announce(status, toolMessage(result, "The study could not be opened. Try again shortly."));
     return;
   }
   try {
     const data = result.structuredContent as ShowStudy | undefined;
     const meta = result._meta as PanelMeta | undefined;
-    if (meta?.summary) renderStudy(meta.summary, data?.scenario_id, meta.maquette, meta.files);
+    if (meta?.summary && meta.rules) renderStudy(meta.summary, data?.scenario_id, meta.maquette, meta.files, meta.rules);
     else if (data?.summary) void select(data.summary.project_id, data.scenario_id);
     else if (data || meta?.studies) renderChoices(meta?.studies ?? []);
     else announce(status, "The study data is missing. Open the study again from the conversation.");

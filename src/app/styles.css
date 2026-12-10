@@ -68,6 +68,11 @@ button:focus-visible, summary:focus-visible {
   color: var(--study-quiet);
 }
 
+.study-views { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 5px; }
+.study-views .btn { min-height: 34px; padding: 4px 9px; }
+.study-views [aria-current="page"] { background: var(--study-accent-bg); color: var(--study-accent); }
+.panel-view { margin-top: 12px; }
+
 .options { display: flex; gap: 4px; overflow: auto; border-bottom: 1px solid var(--study-stroke); }
 .option {
   flex: 0 0 auto;
@@ -122,6 +127,46 @@ button:focus-visible, summary:focus-visible {
 #budget-verdict[data-kind="fits"] { color: var(--study-accent); }
 #budget-verdict[data-kind="over"], #budget-verdict[data-kind="invalid"] { color: var(--study-warning); }
 #budget-send-status { color: var(--study-quiet); font-size: 12px; }
+
+.rule-list, .rule-list ul { list-style: none; padding: 0; }
+.rule-list { display: grid; gap: 7px; margin: 8px 0 0; }
+.rule-list > li { min-width: 0; overflow: hidden; border: 1px solid var(--study-stroke); border-radius: 10px; }
+.rule-button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.rule-button:hover, .rule-button:focus-visible { background: var(--study-accent-bg); }
+.rule-source { color: var(--study-quiet); font-size: 12px; }
+.rule-list ul { margin: 0; padding: 4px 8px; border-top: 1px solid var(--study-stroke); }
+.citation-link {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--study-accent);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+.source-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
+#source-doc { overflow-wrap: anywhere; }
+.source-page-number { margin: 2px 0 8px; color: var(--study-quiet); }
+.source-scroll { max-height: 66dvh; overflow: auto; border: 1px solid var(--study-stroke); }
+.source-scroll:focus-visible { outline: 2px solid var(--study-accent); }
+.source-paper { position: relative; width: 100%; }
+.source-paper[data-zoom] { width: max(180%, 720px); }
+.source-paper canvas { display: block; width: 100%; height: auto; }
+#source-highlights span { position: absolute; background: #ffd33b60; outline: 1px solid #a16b00; pointer-events: none; }
+#source-quote { margin: 9px 0 0; padding: 6px 9px; border-inline-start: 2px solid var(--study-accent); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .model { overflow: hidden; border: 1px solid var(--study-stroke); border-radius: 12px; }
 .model-header {
