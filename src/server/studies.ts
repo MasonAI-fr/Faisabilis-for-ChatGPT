@@ -2,12 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  permissionNote, type CheckPlot, type CheckPlotInput, type CreditBalance, type LaunchStudy, type LaunchStudyInput,
-  type ListStudies, type Plot, type PlotCheckStatus, type Study, type StudyLookup, type StudyStatus,
+  permissionNote, standardPermissionNote, standardProgrammeLabels, type CheckPlot, type CheckPlotInput, type CreditBalance,
+  type LaunchStudy, type LaunchStudyInput, type ListStudies, type Plot, type PlotCheckStatus, type StandardProgramme,
+  type Study, type StudyLookup, type StudyStatus,
 } from "../shared/contracts.js";
 import type { StudyListRun } from "../shared/study-results.js";
 import type { Config } from "./config.js";
-import { dataCenterDraft, EngineClient, EngineError, type Draft, type Preparation, type Run } from "./engine.js";
+import { dataCenterDraft, EngineClient, EngineError, isDataCenterDraft, standardDraft, type Draft, type Preparation, type Run } from "./engine.js";
 import { ToolError } from "./errors.js";
 import { Geography } from "./geography.js";
 import { localDay, Store, type AttemptOutcome, type Quote, type StoredStudy } from "./store.js";
@@ -18,6 +19,7 @@ const launchNext = [
   "If the user says yes or asks for an update, subscribe to study.completed and study.failed for this run_id. Confirm the notification after both subscriptions succeed.",
   "If setup fails, offer to try again. End the turn. Call study_status only when the user asks for progress. Do not poll or search the web.",
 ].join(" ");
+const standardLaunchNext = "Confirm the launch once and end the turn. Call study_status only when the user asks for progress. Do not poll or search the web.";
 const checkStatusText: Record<PlotCheckStatus, string> = {
   studyable: "A study is available.",
   contact: "Contact Faisabilis for a study covering this many planning zones.",
@@ -83,17 +85,24 @@ function digest(value: object): string {
 function scope(parcelIds: string[], draft: Draft) {
   return {
     parcel_ids: [...new Set(parcelIds)].sort(),
-    programme: { target_it_mw: draft.program.activity.data_center.it_power_mw ?? null },
+    // Preserve the data center key for studies and preparation requests created before standard programmes.
+    programme: isDataCenterDraft(draft)
+      ? { target_it_mw: draft.program.activity.data_center.it_power_mw ?? null }
+      : { construction_type: draft.program.construction_type },
   };
+}
+
+function standardProgramme(draft: Draft): StandardProgramme | undefined {
+  return isDataCenterDraft(draft) ? undefined : draft.program.construction_type;
 }
 
 function sameParcels(left: string[], right: string[]): boolean {
   return JSON.stringify([...new Set(left)].sort()) === JSON.stringify([...new Set(right)].sort());
 }
 
-function publicStudy(study: Study): Study {
+function publicStudy(study: Study, programme?: StandardProgramme): Study {
   const { study_id, project_id, run_id, status, launched_at, credits_charged, free_cancel_until } = study;
-  return { study_id, project_id, run_id, status, launched_at, credits_charged, free_cancel_until };
+  return { study_id, project_id, run_id, status, launched_at, credits_charged, free_cancel_until, ...(programme && { programme }) };
 }
 
 function requestId(study: StoredStudy): string {
@@ -132,7 +141,8 @@ export class Studies {
 
   async checkPlot(input: CheckPlotInput): Promise<{ data: CheckPlot; text: string; image?: Buffer }> {
     const parcel = await this.geography.parcel(input);
-    const draft = dataCenterDraft(parcel, input.target_it_mw);
+    const programme = input.programme === "data_center" ? undefined : input.programme;
+    const draft = programme ? standardDraft(parcel, programme) : dataCenterDraft(parcel, input.target_it_mw);
     const { section, parcel_number: number } = draft.site_input;
     const cadastral_ids = [parcel.id];
     const scopeKey = digest(scope(cadastral_ids, draft));
@@ -173,18 +183,25 @@ export class Studies {
     const created_at = this.now();
     this.store.saveQuote({ quote_id, draft, plot, status: priced.status, credits, created_at });
     const existing = this.store.launchedToday(scopeKey, localDay(created_at));
-    const already_studied = existing ? publicStudy(existing) : null;
+    const already_studied = existing ? publicStudy(existing, programme) : null;
+    const permission_note = programme ? standardPermissionNote : permissionNote;
     const data: CheckPlot = {
       quote_id, plot,
-      study: { status: priced.status, credits_required: credits ?? undefined, duration_note: "about one hour" },
+      study: {
+        status: priced.status, credits_required: credits ?? undefined, duration_note: "about one hour",
+        ...(programme && { programme }),
+      },
       balance,
       already_studied,
-      permission_note: permissionNote,
+      permission_note,
     };
     const insufficient = credits !== null && balance && !balance.unlimited_credits && balance.available_credits < credits;
+    const newStudy = programme
+      ? `A new standard feasibility study for ${standardProgrammeLabels[programme]} on this plot`
+      : "A new data center study on this plot";
     const text = [
       `${parcel.commune} · ${section} ${number}${parcel.area !== undefined ? ` · ${parcel.area} m²` : ""}${plot.zone ? ` · zone ${plot.zone.label}` : ""}.`,
-      credits === null ? checkStatusText[priced.status] : `A new data center study on this plot costs ${creditAmount(credits)} and takes about one hour.`,
+      credits === null ? checkStatusText[priced.status] : `${newStudy} costs ${creditAmount(credits)} and takes about one hour.`,
       balance ? creditBalanceText(balance) : "The Faisabilis credit balance is temporarily unavailable.",
       ...(insufficient ? ["The available balance does not cover a new study for this plot."] : []),
       ...(credits !== null
@@ -194,7 +211,7 @@ export class Studies {
         ? [`A study for this plot and programme was already launched today. Its status is ${already_studied.status.replaceAll("_", " ")}. Launching again returns the same study at no extra charge.`]
         : []),
       plot.aerial_url ? `[IGN aerial photo](${plot.aerial_url})` : "The aerial photo is currently unavailable.",
-      permissionNote,
+      permission_note,
     ].join(" ");
     return { data, text, image };
   }
@@ -241,6 +258,7 @@ export class Studies {
     const quote = this.store.quote(input.quote_id);
     if (!quote) throw new LaunchRefusal("refused_quote", "Quote not found. Check the plot again to get a new quote.");
     const day = localDay(this.now());
+    const programme = standardProgramme(quote.draft);
     const scopeData = scope(quote.plot.cadastral_ids, quote.draft);
     const scopeKey = digest(scopeData);
     const existing = this.store.reusableStudy(scopeKey, day, quote.quote_id);
@@ -257,7 +275,7 @@ export class Studies {
     }
     if (existing && "run_id" in existing && existing.run_id) {
       this.store.finishAttempt(attemptId, "returned_existing");
-      return this.launchResult(studyKey, publicStudy(existing), true);
+      return this.launchResult(studyKey, existing, true, programme);
     }
 
     let preparation: Preparation | undefined;
@@ -268,7 +286,7 @@ export class Studies {
         throw new LaunchRefusal("retryable", "The engine has not confirmed the previous launch. Retry the same approved quote later.");
       }
       if (preparation.status === "consumed") {
-        return this.saveRun(existing, preparation, existing.pending_credits, attemptId, true);
+        return this.saveRun(existing, preparation, existing.pending_credits, attemptId, true, programme);
       }
       if (preparation.status === "expired" || preparation.status === "released") {
         this.store.markPending(studyKey, null);
@@ -298,7 +316,7 @@ export class Studies {
       throw new LaunchRefusal("refused_changed", "The engine could no longer prepare this plot. Check the plot again before launching.");
     }
     await this.recheck(study, quote, preparation, input.approved_credits);
-    return this.saveRun(study, preparation, input.approved_credits, attemptId, preparation.status === "consumed");
+    return this.saveRun(study, preparation, input.approved_credits, attemptId, preparation.status === "consumed", programme);
   }
 
   private async recheck(study: StoredStudy, quote: Quote, preparation: Preparation, approved: number): Promise<void> {
@@ -330,7 +348,7 @@ export class Studies {
   }
 
   private async saveRun(
-    study: StoredStudy, preparation: Preparation, credits: number, attemptId: number, replayed: boolean,
+    study: StoredStudy, preparation: Preparation, credits: number, attemptId: number, replayed: boolean, programme?: StandardProgramme,
   ): Promise<LaunchStudy> {
     if (!preparation.input_fingerprint) {
       throw new LaunchRefusal("retryable", "The engine omitted the preparation fingerprint. Retry this approved quote later.");
@@ -362,11 +380,14 @@ export class Studies {
       throw error;
     }
     const record = this.store.saveLaunch(study, run, credits, cancelDeadline(run, preparation), attemptId, replayed);
-    return this.launchResult(study.study_key, record, replayed);
+    return this.launchResult(study.study_key, record, replayed, programme);
   }
 
-  private launchResult(studyKey: string, study: Study, replayed: boolean): LaunchStudy {
-    return { study, replayed, attempts_recorded: this.store.attemptCount(studyKey), next: launchNext };
+  private launchResult(studyKey: string, study: Study, replayed: boolean, programme?: StandardProgramme): LaunchStudy {
+    return {
+      study: publicStudy(study, programme), replayed, attempts_recorded: this.store.attemptCount(studyKey),
+      next: programme ? standardLaunchNext : launchNext,
+    };
   }
 
   private findStudy(input: StudyLookup) {
@@ -380,6 +401,8 @@ export class Studies {
 
   async status(input: StudyLookup): Promise<StudyStatus> {
     const study = this.findStudy(input);
+    const quote = this.store.quote(study.quote_id);
+    const programme = quote && standardProgramme(quote.draft);
     const [run, activity] = await Promise.all([this.engine.run(study.run_id), this.engine.activity(study.run_id)]);
     this.store.refreshRun(run);
     const status = run.status === "cancellation_requested" ? "running" : run.status;
@@ -393,6 +416,7 @@ export class Studies {
     if (run.status === "cancellation_requested") label = "Cancellation requested";
     return {
       status, step: key ? { key, label: label ?? "Study in progress" } : undefined,
+      ...(programme && { programme }),
       progress_pct: run.progress_pct, elapsed_minutes: Math.max(0, Math.floor(elapsed / 60_000)),
       pages_read: activity.counters?.pages_lues ?? undefined,
       official_sources: activity.counters?.sources_officielles ?? undefined,
@@ -422,9 +446,12 @@ export class Studies {
     return Promise.all(this.store.launchedStudies().map(async (study) => {
       const run = await this.engine.run(study.run_id);
       this.store.refreshRun(run);
+      const quote = this.store.quote(study.quote_id);
+      if (!quote) throw new Error("A tracked study lost its stored plot.");
+      const programme = standardProgramme(quote.draft);
       let outcome: "buildable" | "no_capacity" | undefined;
       let best_it_power_mw: number | undefined;
-      if (run.status === "completed" && run.progress_pct === 100) {
+      if (!programme && run.status === "completed" && run.progress_pct === 100) {
         const scenarios = await this.engine.scenarios(study.project_id);
         const powers = scenarios.map(({ metrics }) => metrics?.it_power_mw);
         for (const power of powers) {
@@ -436,10 +463,9 @@ export class Studies {
           best_it_power_mw = 0;
         }
       }
-      const quote = this.store.quote(study.quote_id);
-      if (!quote) throw new Error("A tracked study lost its stored plot.");
       return {
         study_id: study.study_id, run_id: study.run_id, plot: quote.plot, status: run.status,
+        ...(programme && { programme }),
         project_id: study.project_id, progress_pct: run.progress_pct, outcome, best_it_power_mw, launched_at: study.launched_at,
         finished_at: run.completed_at ?? run.failed_at ?? run.cancelled_at ?? null,
         attempts_recorded: this.store.attemptCount(study.study_key),

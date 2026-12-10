@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { PlotCheckStatus, RunStatus } from "../src/shared/contracts.js";
-import type { Draft } from "../src/server/engine.js";
+import { isDataCenterDraft, type DataCenterDraft, type Draft, type StandardDraft } from "../src/server/engine.js";
 
 const freeCancelSeconds = 120;
 
@@ -48,6 +48,8 @@ export function createFakeEngine(now = Date.now) {
     plotStatus: "studyable" as PlotCheckStatus,
     quoteCredits: 5,
     preparationCredits: 5,
+    standardQuoteCredits: 1,
+    standardPreparationCredits: 1,
     billing: { available_credits: 100, reserved_credits: 0, unlimited_credits: false },
     billingUnavailable: false,
     preparationParcelId: undefined as string | undefined,
@@ -59,7 +61,8 @@ export function createFakeEngine(now = Date.now) {
     runCalls: 0,
     cancelCalls: 0,
     releases: 0,
-    drafts: [] as Draft[],
+    drafts: [] as DataCenterDraft[],
+    standardDrafts: [] as StandardDraft[],
     preparations: new Map<string, FakePreparation>(),
     runs: new Map<string, FakeRun>(),
     optionPowers: [9, 16] as Array<number | null>,
@@ -86,6 +89,15 @@ export function createFakeEngine(now = Date.now) {
     });
   }
 
+  function recordDraft(draft: Draft) {
+    if (isDataCenterDraft(draft)) {
+      state.drafts.push(draft);
+      return { quote: state.quoteCredits, preparation: state.preparationCredits };
+    }
+    state.standardDrafts.push(draft);
+    return { quote: state.standardQuoteCredits, preparation: state.standardPreparationCredits };
+  }
+
   const http = createServer(async (request, response) => {
     const path = (request.url ?? "").split("?")[0];
     if (!path) return json(response, 404, { detail: "Unknown endpoint" });
@@ -103,18 +115,18 @@ export function createFakeEngine(now = Date.now) {
       }
       if (path === "/feasibility/plot-check" && request.method === "POST") {
         const { draft } = await body(request) as { draft: Draft };
-        state.drafts.push(draft);
+        const price = recordDraft(draft).quote;
         return json(response, 200, {
           status: state.plotStatus,
           ...(state.plotStatus === "studyable" && {
-            credits_required: state.quoteCredits, parcel_ids: [draft.site_input.parcel_id],
+            credits_required: price, parcel_ids: [draft.site_input.parcel_id],
           }),
         });
       }
       if (path === "/feasibility/preparations" && request.method === "POST") {
         state.prepareCalls++;
         const { draft, request_id } = await body(request) as { draft: Draft; request_id: string };
-        state.drafts.push(draft);
+        const price = recordDraft(draft).preparation;
         const draftDigest = createHash("sha256").update(JSON.stringify(draft)).digest("base64url");
         const fingerprint = `fake-v1:${draftDigest.slice(0, 32)}`;
         let preparation = state.preparations.get(request_id);
@@ -124,10 +136,10 @@ export function createFakeEngine(now = Date.now) {
           }
           preparationStatus(preparation);
         } else {
-          if (outOfCredits(state.preparationCredits)) return refuseCredits(response);
+          if (outOfCredits(price)) return refuseCredits(response);
           preparation = {
             preparation_id: `test-preparation-${randomUUID()}`, status: "ready",
-            input_fingerprint: fingerprint, credits_required: state.preparationCredits, free_cancel_seconds: freeCancelSeconds,
+            input_fingerprint: fingerprint, credits_required: price, free_cancel_seconds: freeCancelSeconds,
             expires_at: new Date(now() + 20 * 60_000).toISOString(),
             preview: { site_resolution: { parcels: [{ id: state.preparationParcelId ?? draft.site_input.parcel_id }] } },
           };

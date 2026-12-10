@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { creditsOutput, engineRunId, plotCheckStatus, runStatus, type CreditBalance } from "../shared/contracts.js";
+import { creditsOutput, engineRunId, plotCheckStatus, runStatus, type CreditBalance, type StandardProgramme } from "../shared/contracts.js";
 
-export type Draft = {
+type DraftBase = {
   name: string;
   site_input: {
     mode: "parcel_reference";
@@ -11,6 +11,9 @@ export type Draft = {
     prefixe: string;
     parcel_id: string;
   };
+};
+
+export type DataCenterDraft = DraftBase & {
   program: {
     construction_type: "activity_zone";
     activity: { kind: "data_center"; data_center: { it_power_mw?: number } };
@@ -18,15 +21,29 @@ export type Draft = {
   };
 };
 
-export function dataCenterDraft(parcel: { id: string; commune: string; insee: string }, targetItMw?: number): Draft {
+export type StandardDraft = DraftBase & { program: { construction_type: StandardProgramme } };
+export type Draft = DataCenterDraft | StandardDraft;
+type DraftParcel = { id: string; commune: string; insee: string };
+
+export function isDataCenterDraft(draft: Draft): draft is DataCenterDraft {
+  return draft.program.construction_type === "activity_zone";
+}
+
+function parcelReference(parcel: DraftParcel): DraftBase["site_input"] {
   const section = parcel.id.slice(8, 10);
   const parcel_number = String(Number(parcel.id.slice(10)));
   return {
+    mode: "parcel_reference", commune_insee: parcel.insee, section, parcel_number,
+    prefixe: parcel.id.slice(5, 8), parcel_id: parcel.id,
+  };
+}
+
+export function dataCenterDraft(parcel: DraftParcel, targetItMw?: number): DataCenterDraft {
+  const site_input = parcelReference(parcel);
+  const { section, parcel_number } = site_input;
+  return {
     name: `Centre de données - ${parcel.commune} ${section} ${parcel_number}`,
-    site_input: {
-      mode: "parcel_reference", commune_insee: parcel.insee, section, parcel_number,
-      prefixe: parcel.id.slice(5, 8), parcel_id: parcel.id,
-    },
+    site_input,
     program: {
       construction_type: "activity_zone",
       activity: {
@@ -35,6 +52,16 @@ export function dataCenterDraft(parcel: { id: string; commune: string; insee: st
       },
       presentation_style: "faisabilis_feasibility_report",
     },
+  };
+}
+
+export function standardDraft(parcel: DraftParcel, programme: StandardProgramme): StandardDraft {
+  const site_input = parcelReference(parcel);
+  const { section, parcel_number } = site_input;
+  return {
+    name: `Étude de faisabilité - ${parcel.commune} ${section} ${parcel_number}`,
+    site_input,
+    program: { construction_type: programme },
   };
 }
 

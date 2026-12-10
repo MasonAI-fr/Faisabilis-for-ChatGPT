@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { dataCenterDraft, EngineClient, EngineError, type Draft, type Preparation } from "../src/server/engine.js";
+import { dataCenterDraft, EngineClient, EngineError, standardDraft, type Draft, type Preparation } from "../src/server/engine.js";
 import { Geography } from "../src/server/geography.js";
 
 type SmokeClient = Pick<EngineClient, "plotCheck" | "zone" | "prepare" | "preparationIdByRequest" | "release">;
@@ -61,6 +61,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const parcel = await new Geography().parcel({ commune: "Villebon-sur-Yvette", section: "AP", number: "8" });
     console.log("Engine smoke for Villebon-sur-Yvette AP 8");
     await smokeEngine(engine, dataCenterDraft(parcel), parcel);
+
+    const housingParcel = await new Geography().parcel({ commune: "13060", section: "AW", number: "558" });
+    console.log("Engine smoke for Meyreuil AW 558 (collective housing)");
+    await smokeEngine(engine, standardDraft(housingParcel, "collective_housing"), housingParcel);
   } catch (error) {
     const message = error instanceof EngineError
       ? `Engine request failed (${error.kind}${error.status ? `, HTTP ${error.status}` : ""}).`

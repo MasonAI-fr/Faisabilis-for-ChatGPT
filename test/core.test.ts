@@ -689,3 +689,72 @@ test("cancel_study stops a queued run for free and refuses when the window has c
   expectError(await h.call("cancel_study", { study_id: second.study.study_id }), /free cancellation window has closed/);
   assert.equal(h.fake.runs.get(second.study.run_id)?.status, "queued");
 });
+
+test("a standard housing quote survives restart and replays separately from a data center on the same plot", async (t) => {
+  const h = await harness(t);
+  const housingReference = { ...reference, programme: "collective_housing" } as const;
+  const check = await h.call("check_plot", housingReference);
+  const housingQuote = checkPlotOutput.parse(check.structuredContent);
+  assert.deepEqual(housingQuote.study, {
+    status: "studyable", credits_required: 1, duration_note: "about one hour", programme: "collective_housing",
+  });
+  assert.equal(housingQuote.already_studied, null);
+  assert.match(housingQuote.permission_note, /selected programme/);
+  assert.deepEqual(h.fake.standardDrafts[0]?.program, { construction_type: "collective_housing" });
+
+  await h.restart();
+  const args = { quote_id: housingQuote.quote_id, approved_credits: 1 };
+  const first = await h.call("launch_study", args);
+  const housing = launchStudyOutput.parse(first.structuredContent);
+  assert.equal(housing.replayed, false);
+  assert.equal(housing.study.programme, "collective_housing");
+  assert.equal(housing.study.credits_charged, 1);
+  const message = first.content?.[0];
+  assert.ok(message?.type === "text");
+  assert.match(message.text, /^The standard feasibility study for collective housing has started\. The price is 1 credit\./);
+  assert.deepEqual(h.fake.standardDrafts[1]?.program, { construction_type: "collective_housing" });
+
+  const housingReplay = launchStudyOutput.parse((await h.call("launch_study", args)).structuredContent);
+  assert.equal(housingReplay.replayed, true);
+  assert.equal(housingReplay.attempts_recorded, 2);
+  assert.equal(housingReplay.study.run_id, housing.study.run_id);
+  assert.equal(h.fake.billing.available_credits, 99);
+
+  const dataCenterQuote = await h.check();
+  assert.equal(dataCenterQuote.already_studied, null);
+  const dataCenter = launchStudyOutput.parse((await h.call("launch_study", {
+    quote_id: dataCenterQuote.quote_id, approved_credits: dataCenterQuote.study.credits_required,
+  })).structuredContent);
+  assert.equal(dataCenter.replayed, false);
+  assert.notEqual(dataCenter.study.run_id, housing.study.run_id);
+  assert.equal(dataCenter.study.programme, undefined);
+
+  const dataCenterCheck = await h.check({ ...reference, programme: "data_center" });
+  assert.equal(dataCenterCheck.already_studied?.study_id, dataCenter.study.study_id);
+  const latestHousing = await h.check(housingReference);
+  assert.deepEqual(latestHousing.already_studied, housing.study);
+
+  const housingRun = h.fake.runs.get(housing.study.run_id);
+  assert.ok(housingRun);
+  housingRun.status = "completed";
+  housingRun.progress_pct = 100;
+  const tracked = studyStatusOutput.parse((await h.call("study_status", { study_id: housing.study.study_id })).structuredContent);
+  assert.equal(tracked.programme, "collective_housing");
+  assert.equal(tracked.status, "completed");
+  const dataCenterStatus = studyStatusOutput.parse((await h.call("study_status", { run_id: dataCenter.study.run_id })).structuredContent);
+  assert.equal(dataCenterStatus.status, "queued");
+  const { studies } = listStudiesOutput.parse((await h.call("list_studies")).structuredContent);
+  assert.equal(studies.length, 2);
+  assert.equal(studies.find(({ run_id }) => run_id === housing.study.run_id)?.programme, "collective_housing");
+  assert.equal(studies.find(({ run_id }) => run_id === housing.study.run_id)?.best_it_power_mw, undefined);
+  assert.equal(studies.find(({ run_id }) => run_id === dataCenter.study.run_id)?.programme, undefined);
+  assert.deepEqual(h.attempts(), ["launched", "returned_existing", "launched"]);
+  assert.equal(h.fake.prepareCalls, 2);
+  assert.equal(h.fake.runCalls, 2);
+
+  h.fake.standardQuoteCredits = 2;
+  const otherStandard = await h.check({ ...reference, programme: "individual_house" });
+  assert.equal(otherStandard.already_studied, null);
+  assert.equal(otherStandard.study.credits_required, 2);
+  assert.equal(otherStandard.study.programme, "individual_house");
+});

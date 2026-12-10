@@ -1,6 +1,6 @@
 # Faisabilis for ChatGPT
 
-Faisabilis helps land scouts find out what can be built on a plot in France. In ChatGPT, it can check a cadastral parcel, show its area, indicative planning zone, aerial photo, exact study quote and credit balance, and start a data center study after approval. A standard feasibility study costs 1 credit and the standard data center rate is 3 credits. ChatGPT offers the data center programme, and each plot’s quote comes from Faisabilis. A completed study explains what the planning rules allow and cites the relevant pages.
+Faisabilis helps land scouts find out what can be built on a plot in France. In ChatGPT, it can check a cadastral parcel, show its area, indicative planning zone, aerial photo, exact study quote and credit balance, and start a standard feasibility study or data center study after approval. A standard feasibility study costs 1 credit and the standard data center rate is 3 credits. ChatGPT asks which programme to check when you leave it unspecified, and each plot’s quote comes from Faisabilis. A completed study explains what the planning rules allow and cites the relevant pages.
 
 ## Existed before today
 
@@ -44,7 +44,7 @@ Use Streamable HTTP at `http://127.0.0.1:8790/mcp` in MCP Inspector. Check servi
 
 | Tool | Example |
 | --- | --- |
-| `check_plot` | “Show me the study quote and aerial photo for parcel AP 8 in Villebon-sur-Yvette.” |
+| `check_plot` | “Show me the data center study quote and aerial photo for parcel AP 8 in Villebon-sur-Yvette.” |
 | `credits` | “How many credits are available, and how many are reserved?” |
 | `launch_study` | “I approve the quoted credit price for this parcel. Start the study.” |
 | `study_status` | “How far along is the study I just started?” |
@@ -69,6 +69,6 @@ The server sends signed webhooks and records delivery attempts. The panel lists 
 
 Run `pnpm typecheck`, `pnpm test`, and `pnpm build`. The paid-launch tests cover exact price approval, changed price or parcel, insufficient credits, the optional daily limit, free cancellation, and the record of each launch attempt. They use a fake engine.
 
-One retry test drops the response after the engine has accepted a launch. Treating that timeout as a new request could start a second paid run. Codex reproduced the sequence in a test that restarts the plugin, retries the same approval, and checks for one run and two recorded attempts. `pnpm smoke:engine` checks the live preview and opens and releases one temporary preparation.
+One retry test drops the response after the engine has accepted a launch. Treating that timeout as a new request could start a second paid run. Codex reproduced the sequence in a test that restarts the plugin, retries the same approval, and checks for one run and two recorded attempts. `pnpm smoke:engine` checks a live preview and releases a temporary preparation for each of the data center and collective housing examples.
 
 The demo uses a shared credit balance and study ledger. The daily limit is off by default and applies across chats and dots when set. Monitoring and the study panel depend on the ChatGPT client’s support for MCP events and apps. Grid figures are study estimates and need confirmation from the grid operator. See [implementation decisions](docs/DECISIONS.md).

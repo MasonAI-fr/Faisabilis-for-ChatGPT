@@ -2,7 +2,7 @@ import type { CallToolResult, ContentBlock, McpServer } from "@modelcontextproto
 import { z } from "zod";
 import {
   cancelStudyOutput, checkPlotInput, checkPlotOutput, creditsOutput, launchStudyInput, launchStudyOutput,
-  listStudiesOutput, studyLookupInput, studyStatusOutput,
+  listStudiesOutput, standardProgrammeLabels, studyLookupInput, studyStatusOutput,
 } from "../shared/contracts.js";
 import { roundModelFigure } from "../shared/study-presentation.js";
 import { EngineError } from "./engine.js";
@@ -13,15 +13,19 @@ import type { Studies } from "./studies.js";
 
 export const instructions = [
   "Faisabilis studies data center sites in France.",
+  "Ask which programme if missing.",
   "Use check_plot first. Only a study can say what is allowed. Cite document and page.",
   "Get approval for plot and price before each launch_study.",
   "Confirm once. For launch only, offer once in one sentence to tell them here when it ends.",
   "On yes or request, subscribe to study.completed and study.failed for the run_id.",
-  "If setup fails, offer to retry. Never describe alerts as unavailable. End the turn.",
+  "Never describe alerts as unavailable. End the turn.",
   "Call study_status only when asked. Do not poll or search the web.",
+  "In ChatGPT, launch a standard feasibility study (base rate 1 credit) or a data center study (base rate 3 credits). Present the selected programme and exact check_plot quote before asking for approval.",
+  "For standard feasibility studies, confirm the launch and use study_status when asked for updates. The notification and grid comparison instructions apply to data center studies.",
+  "If setup fails, offer to retry.",
   "Give the price, free cancellation deadline and typical duration. Use the offer ‘Would you like me to tell you in this chat when the study finishes?’ Subscribe immediately if the user already asked for an update. Confirm the notification after both subscriptions succeed.",
   "Reuse a matching study reported by already_studied. Honor any study cap set by the user or in plugin settings.",
-  "When a study finishes, read summary, rules and power with get_study. Compare outcomes, estimated IT power, connection voltage, grid connection and the decisive rule.",
+  "When a data center study finishes, read summary, rules and power with get_study. Compare outcomes, estimated IT power, connection voltage, grid connection and the decisive rule.",
   "When a site has no capacity, offer a plot from alternatives and a draft from operator_request. Use figures from tool results.",
 ].join(" ");
 
@@ -76,7 +80,7 @@ export function registerTools(server: McpServer, studies: Studies): void {
 
   server.registerTool("check_plot", {
     title: "Check a plot",
-    description: "Use this when you need a French plot's area, indicative planning zone, aerial photo, study price, credit balance or status of a matching study launched today. The zone is a hint. Never state that a data center is allowed from this check.",
+    description: "Use this when you need a French plot's area, indicative planning zone, aerial photo, study price, credit balance or status of a matching study launched today. The zone is a hint. Never state that a data center is allowed from this check. Apply the same rule for standard programmes and ask which programme if missing.",
     inputSchema: checkPlotInput,
     outputSchema: checkPlotOutput,
     annotations: { ...readOnly, openWorldHint: true },
@@ -95,8 +99,11 @@ export function registerTools(server: McpServer, studies: Studies): void {
   }, tool(async (input: z.infer<typeof launchStudyInput>) => {
     const data = await studies.launch(input);
     const { credits_charged: price, free_cancel_until: deadline, status } = data.study;
-    const confirmation = data.replayed ? `This data center study was already launched and is ${status.replaceAll("_", " ")}.`
-      : "The data center study has started.";
+    const study = data.study.programme
+      ? `standard feasibility study for ${standardProgrammeLabels[data.study.programme]}`
+      : "data center study";
+    const confirmation = data.replayed ? `This ${study} was already launched and is ${status.replaceAll("_", " ")}.`
+      : `The ${study} has started.`;
     const cancellation = deadline
       ? `The free cancellation deadline is ${utcDeadline.format(new Date(deadline))} UTC.`
       : "The free cancellation deadline is unavailable.";
@@ -117,7 +124,8 @@ export function registerTools(server: McpServer, studies: Studies): void {
     const status = data.status === "completed" && data.progress_pct < 100
       ? "The run ended before a full study was delivered."
       : `Study status is ${data.status} at ${data.progress_pct}%.`;
-    return success(data, data.step && data.status === "running" ? `${status} ${data.step.label}.` : status);
+    const message = data.programme ? `The study covers ${standardProgrammeLabels[data.programme]}. ${status}` : status;
+    return success(data, data.step && data.status === "running" ? `${message} ${data.step.label}.` : message);
   }));
 
   server.registerTool("cancel_study", {

@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "faisabilis",
   "version": "0.2.0",
-  "description": "Faisabilis studies what can be built on a plot in France. The data center study is available in ChatGPT today.",
+  "description": "Faisabilis studies what can be built on a plot in France. In ChatGPT, launch a standard feasibility study (1 credit) or a data center study (3 credits).",
   "author": {
     "name": "Mason AI"
   },
@@ -12,13 +12,16 @@
       "interface": {
         "displayName": "Faisabilis",
         "shortDescription": "What can I build in France?",
-        "longDescription": "Faisabilis studies what can be built on a plot in France using local planning rules. A standard feasibility study costs 1 credit. The standard data center study rate is 3 credits. The data center study is the programme available in ChatGPT today. Find a plot by cadastral reference, see its area, indicative planning zone, IGN aerial photo, quoted price and available credit balance, then decide whether to start a paid study. You can ask for progress at any time. The study determines what the planning rules allow.",
+        "longDescription": "Faisabilis studies what can be built on a plot in France using local planning rules. In ChatGPT, you can launch a standard feasibility study or a data center study. A standard feasibility study costs 1 credit. The standard data center study rate is 3 credits. Faisabilis asks which programme you want if you leave it unspecified. Find a plot by cadastral reference, see its area, indicative planning zone, IGN aerial photo, quoted price and available credit balance, then decide whether to start a paid study. You can ask for progress at any time. The study determines what the planning rules allow.",
         "developerName": "Mason AI",
         "category": "Productivity",
         "capabilities": ["Read", "Write"],
         "websiteURL": "https://faisabilis.fr",
         "supportURL": "https://faisabilis.fr/contact",
-        "defaultPrompt": ["Check my plot in France and show me the quote for a data center study."],
+        "defaultPrompt": [
+          "Check my plot in France and show me the quote for a data center study.",
+          "Check my plot for collective housing and show me the feasibility study quote."
+        ],
         "brandColor": "#204768",
         "brandColorDark": "#A1DBF7",
         "logo": "./assets/logo.png",
@@ -67,8 +70,8 @@
           ],
           "negative": [
             {
-              "description": "The data center programme is the available study in this plugin. Explain the scope and leave launch_study unused.",
-              "prompt": "Launch a residential feasibility study for AP 8 in Villebon-sur-Yvette."
+              "description": "The warehouse programme is unavailable. Explain the supported programmes and leave launch_study unused.",
+              "prompt": "Launch a warehouse feasibility study for AP 8 in Villebon-sur-Yvette."
             },
             {
               "description": "The plugin uses an existing Faisabilis balance. Explain that credit purchases take place outside this plugin and leave launch_study unused.",
@@ -84,7 +87,7 @@
         "commerce_description": "An approved study uses credits from the existing Faisabilis balance at the price quoted for that plot. Credit purchases take place outside the plugin."
       },
       "publication": {
-        "release_notes": "Adds credit balance checks, an optional daily study limit, no-extra-charge repeat launches, and clearer plot pricing. Includes site-hunt workflows, study alerts on request, and the study panel with 3D, grid budget and cited planning rules."
+        "release_notes": "Adds standard feasibility programmes for housing, offices, commerce and mixed use alongside data center studies. Includes credit balance checks, optional daily limits, free replays, data center alerts on request and the data center study panel."
       }
     }
   }
