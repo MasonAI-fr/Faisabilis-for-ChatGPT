@@ -150,7 +150,8 @@ export class Geography {
     }
 
     const commune = await this.commune(communeRef);
-    const query = new URLSearchParams({ code_insee: commune.code, section, numero: number.padStart(4, "0") });
+    const lookupSection = /^[A-Z]$/.test(section) ? `0${section}` : section;
+    const query = new URLSearchParams({ code_insee: commune.code, section: lookupSection, numero: number.padStart(4, "0") });
     const response = await this.lookup(
       new URL(`https://apicarto.ign.fr/api/cadastre/parcelle?${query}`), parcelsSchema,
       "The official cadastre is unavailable. Try checking the plot again later.",

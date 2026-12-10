@@ -36,12 +36,14 @@ function publicServices(input: RequestInfo | URL): Promise<Response> {
   }
   if (url.hostname === "apicarto.ign.fr") {
     assert.equal(url.searchParams.get("code_insee"), commune.code);
-    assert.equal(url.searchParams.get("section"), "AB");
+    const section = url.searchParams.get("section");
+    assert.ok(section === "AB" || section === "0E");
     const number = url.searchParams.get("numero");
-    const found = number !== null && ["0007", "0008", "0009"].includes(number);
+    const parcelNumbers = section === "0E" ? ["0139"] : ["0007", "0008", "0009"];
+    const found = number !== null && parcelNumbers.includes(number);
     return Promise.resolve(Response.json({
       features: found ? [{
-        properties: { idu: `40991000AB${number}`, contenance: 12345 },
+        properties: { idu: `${commune.code}000${section}${number}`, contenance: 12345 },
         geometry: {
           type: "MultiPolygon",
           coordinates: [[[[1.1, 43.1], [1.101, 43.1], [1.101, 43.101], [1.1, 43.101], [1.1, 43.1]]]],
@@ -272,6 +274,19 @@ test("check_plot shows official identifiers, area, zone, photo and price without
   const byId = checkPlotOutput.parse((await h.call("check_plot", { cadastral_id: parcelId.toLowerCase() })).structuredContent);
   assert.deepEqual(byId.plot.cadastral_ids, data.plot.cadastral_ids);
 });
+
+for (const section of ["E", "0E"]) {
+  test(`check_plot preserves the entered section ${section} while looking up 0E`, async (t) => {
+    const h = await harness(t);
+    const result = await h.call("check_plot", { commune: commune.nom, section, number: "139" });
+    assert.ok(!result.isError, JSON.stringify(result.content));
+    assert.deepEqual(checkPlotOutput.parse(result.structuredContent).plot.cadastral_ids, ["409910000E0139"]);
+    assert.equal(h.fake.drafts[0]?.site_input.section, "0E");
+    const message = result.content?.[0];
+    assert.ok(message?.type === "text");
+    assert.equal(message.text.split(" · ")[1], `${section} 139`);
+  });
+}
 
 test("check_plot asks for missing or ambiguous input and reports an unknown commune or parcel", async (t) => {
   const h = await harness(t);

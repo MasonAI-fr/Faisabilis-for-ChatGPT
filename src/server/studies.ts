@@ -144,6 +144,7 @@ export class Studies {
     const programme = input.programme === "data_center" ? undefined : input.programme;
     const draft = programme ? standardDraft(parcel, programme) : dataCenterDraft(parcel, input.target_it_mw);
     const { section, parcel_number: number } = draft.site_input;
+    const displaySection = input.section?.trim() ? input.section : section;
     const cadastral_ids = [parcel.id];
     const scopeKey = digest(scope(cadastral_ids, draft));
     const previous = this.store.launchedToday(scopeKey, localDay(this.now()));
@@ -200,7 +201,7 @@ export class Studies {
       ? `A new standard feasibility study for ${standardProgrammeLabels[programme]} on this plot`
       : "A new data center study on this plot";
     const text = [
-      `${parcel.commune} · ${section} ${number}${parcel.area !== undefined ? ` · ${parcel.area} m²` : ""}${plot.zone ? ` · zone ${plot.zone.label}` : ""}.`,
+      `${parcel.commune} · ${displaySection} ${number}${parcel.area !== undefined ? ` · ${parcel.area} m²` : ""}${plot.zone ? ` · zone ${plot.zone.label}` : ""}.`,
       credits === null ? checkStatusText[priced.status] : `${newStudy} costs ${creditAmount(credits)} and takes about one hour.`,
       balance ? creditBalanceText(balance) : "The Faisabilis credit balance is temporarily unavailable.",
       ...(insufficient ? ["The available balance does not cover a new study for this plot."] : []),
