@@ -29,7 +29,7 @@ export function createFaisabilisServer(config: Config, options: Options = {}) {
   const events = createEventHandlers(config, store, engine, options);
   const results = new StudyResults(config, store);
   const mcp = createMcpHandler(() => {
-    const server = new McpServer({ name: "faisabilis", title: "Faisabilis", version: "0.1.2" }, {
+    const server = new McpServer({ name: "faisabilis", title: "Faisabilis", version: "0.2.0" }, {
       instructions, logger: {},
     });
     new OpenAIExtensions(server);

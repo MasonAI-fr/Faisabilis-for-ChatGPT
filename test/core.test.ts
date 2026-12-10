@@ -217,6 +217,9 @@ test("MCP exposes the registered tools and sends workflow instructions on initia
   for (const tool of tools) {
     assert.ok(tool.title && tool.inputSchema && tool.outputSchema && tool.annotations);
     assert.match(tool.description ?? "", /^Use this when/);
+    for (const hint of ["readOnlyHint", "openWorldHint", "destructiveHint"]) {
+      assert.equal(typeof tool.annotations[hint], "boolean", `${tool.name} ${hint}`);
+    }
   }
   for (const name of Object.values(settings)) {
     assert.deepEqual(tools.find((tool) => tool.name === name)?._meta?.ui?.visibility, ["app"]);

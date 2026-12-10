@@ -19,3 +19,9 @@
 - The demo shares an optional SQLite limit across chats and dots connected to this server. The two settings tools are app-only. Native settings require a value for every field, so the limit uses a numeric text field. A blank value clears the limit and zero pauses new launches. [OpenAI structured settings](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
 - A launch-only request ends with confirmation and a single-sentence offer to follow up in the same chat. Accepting the offer or asking for an update subscribes the chat to both study events. [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)
 - `pnpm package` builds the portable draft ZIP and a local ChatGPT desktop package under `dist/faisabilis-work`. The local package links the registered connection through its `.app.json`. [OpenAI local plugin packaging](https://developers.openai.com/plugins/build/plugins#create-and-test-a-plugin-locally-with-an-mcp-server)
+
+# Draft 0.2.0 review
+
+- The package includes five positive and three negative reviewer cases, the published support page, commerce details and release notes. [Faisabilis support](https://faisabilis.fr/contact)
+- The preview and credit balance passed in MCP Inspector against the live Faisabilis engine. Launch and replay, status, and the study panel passed automated checks with synthetic fixtures. The reviewer prompts still need an end-to-end run in ChatGPT.
+- Public review needs a reviewer-accessible recording, published privacy and terms pages that cover this integration, and confirmation of publisher, targeting and reviewer access. [OpenAI plugin submission](https://developers.openai.com/plugins/deploy/submission)

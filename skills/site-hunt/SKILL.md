@@ -15,7 +15,7 @@ If `already_studied` is present, share its status and reuse its study and run ID
 
 ## Spend only what the user approved
 
-Keep track of the user's maximum number of studies. Show each plot and its exact quoted price. Get approval for each launch, including cases where the user agrees to several specific plots and prices together. Respect the server's daily limit even if the user approved more studies. If a launch is refused at the limit, tell the user where to change **Daily study limit** on the Faisabilis plugin details page.
+Keep track of the user's maximum number of studies. Show each plot and its exact quoted price. Get approval for each launch, including cases where the user agrees to several specific plots and prices together. Honor any daily limit set in the plugin even if the user approved more studies. If a launch is refused at the limit, tell the user where to change **Daily study limit** on the Faisabilis plugin details page.
 
 Pass the quote ID and approved credits to `launch_study`. If the price or parcel changes, get a new quote and approval. Retry an uncertain launch with the same approved quote while it is valid. Confirm each launch once with the price, free cancellation deadline and typical duration.
 
