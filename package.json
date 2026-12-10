@@ -8,12 +8,13 @@
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "pnpm build:aerial && tsx src/server/index.ts",
-    "build": "tsc -p tsconfig.build.json && pnpm build:aerial",
+    "dev": "pnpm build:aerial && pnpm build:app && tsx src/server/index.ts",
+    "build": "tsc -p tsconfig.build.json && pnpm build:aerial && pnpm build:app",
     "build:aerial": "esbuild src/ui/aerial.ts --bundle --format=esm --minify --target=es2022 --outfile=dist/ui/aerial.js",
+    "build:app": "vite build --config src/app/vite.config.ts",
     "start": "node dist/server/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "pnpm build:aerial && tsx --test test/*.test.ts",
+    "test": "pnpm build:aerial && pnpm build:app && tsx --test test/*.test.ts",
     "smoke:engine": "tsx scripts/smoke-engine.ts",
     "fake-engine": "tsx scripts/fake-engine.ts",
     "events:receiver": "tsx scripts/receive-events.ts",
@@ -28,8 +29,12 @@
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@types/node": "^22.20.8",
+    "@types/three": "^0.187.0",
     "esbuild": "^0.28.2",
+    "three": "^0.187.0",
     "tsx": "^4.23.15",
-    "typescript": "~5.9.3"
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8",
+    "vite-plugin-singlefile": "^2.3.4"
   }
 }

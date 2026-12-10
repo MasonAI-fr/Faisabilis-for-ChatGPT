@@ -15,6 +15,8 @@ import { Geography } from "./geography.js";
 import { instructions, registerTools } from "./register.js";
 import { Store } from "./store.js";
 import { Studies } from "./studies.js";
+import { registerStudyResults } from "./tools/register.js";
+import { StudyResults } from "./tools/study-results.js";
 
 type Options = { engine?: EngineClient; geography?: Geography; now?: () => number; webhook?: WebhookClient };
 const aerialPath = /^\/files\/aerial\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.jpg$/;
@@ -24,6 +26,7 @@ export function createFaisabilisServer(config: Config, options: Options = {}) {
   const engine = options.engine ?? new EngineClient(config.engineUrl);
   const studies = new Studies(config, store, engine, options.geography ?? new Geography(), options.now);
   const events = createEventHandlers(config, store, engine, options);
+  const results = new StudyResults(config, store);
   const mcp = createMcpHandler(() => {
     const server = new McpServer({ name: "faisabilis", title: "Faisabilis", version: "0.1.2" }, {
       instructions, logger: {},
@@ -32,6 +35,7 @@ export function createFaisabilisServer(config: Config, options: Options = {}) {
     registerAerialPreview(server, config.publicUrl.origin);
     registerTools(server, studies);
     events.register(server, "demo");
+    registerStudyResults(server, results, config.publicUrl.origin);
     return server;
   }, { legacy: "stateless", logger: {} });
   const origins = [config.publicUrl.hostname, "chatgpt.com", ...localhostAllowedOrigins()];
@@ -77,7 +81,7 @@ export function createFaisabilisServer(config: Config, options: Options = {}) {
         });
       }
     }
-    return new Response("Not found.", { status: 404 });
+    return await results.file(request, pathname) ?? new Response("Not found.", { status: 404 });
   }
 
   const http = createServer(async (incoming, outgoing) => {

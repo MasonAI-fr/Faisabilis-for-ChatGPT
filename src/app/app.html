@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Faisabilis study</title>
+</head>
+<body>
+  <main>
+    <p id="status" role="status">Opening the study…</p>
+    <section id="study-list" hidden aria-labelledby="list-title">
+      <h1 id="list-title">Faisabilis studies</h1>
+      <p id="empty-list" hidden>No studies have been launched in Faisabilis for ChatGPT.</p>
+      <ul id="choices"></ul>
+    </section>
+
+    <section id="study" hidden aria-labelledby="commune">
+      <header class="study-header">
+        <div class="title-row">
+          <h1 id="commune"></h1>
+          <span id="outcome" class="outcome"></span>
+        </div>
+        <dl id="plot" class="plot"></dl>
+      </header>
+
+      <div id="options" class="options" role="tablist" aria-label="Study options"></div>
+      <div id="option-panel" role="tabpanel">
+        <dl id="figures" class="figures" aria-label="Key study figures"></dl>
+        <section class="model" aria-labelledby="model-title">
+          <div class="model-header">
+            <h2 id="model-title">3D view</h2>
+            <div id="view-controls" class="view-controls" hidden>
+              <button id="top" class="btn btn-secondary" type="button">Top</button>
+              <button id="reset" class="btn btn-secondary" type="button">Reset view</button>
+            </div>
+          </div>
+          <div id="viewport" class="viewport">
+            <canvas id="model-canvas" role="img" aria-describedby="model-help" hidden></canvas>
+            <img id="model-picture" hidden alt="">
+            <p id="model-status" class="model-status" role="status" hidden></p>
+          </div>
+          <p id="model-help" class="model-help" hidden></p>
+        </section>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="./study.ts"></script>
+</body>
+</html>

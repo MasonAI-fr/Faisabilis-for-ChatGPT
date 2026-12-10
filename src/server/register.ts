@@ -54,6 +54,8 @@ function tool<Input>(handler: (input: Input) => Promise<CallToolResult>) {
   };
 }
 
+export { readOnly, success, tool };
+
 export function registerTools(server: McpServer, studies: Studies): void {
   // Invalid tool arguments are rejected before the SDK invokes the registered callback.
   server.server.use("tools/call", (request, context, next) => {

@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { CallToolResult } from "@modelcontextprotocol/server";
+import { readConfig } from "../src/server/config.js";
+import { createFaisabilisServer } from "../src/server/http.js";
+import { getStudyOutput, panelStudyOutput, showStudyOutput } from "../src/shared/study-results.js";
+
+async function listen(server: Server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  return `http://127.0.0.1:${address.port}`;
+}
+
+function close(server: Server) {
+  const closed = once(server, "close");
+  server.close();
+  server.closeAllConnections();
+  return closed;
+}
+
+test("study tools keep engine citations, empty option tables and panel-only geometry", async (t) => {
+  const citation = { doc: "Règlement.pdf", pdf_page: 3, quote: "  Emprise réglementée.  ", page_region: [0, 0, 1, 1] };
+  const maquette = {
+    version: "maquette-v1", origin: { x: 1, y: 2 },
+    ground: { rows: 2, cols: 2, pixel_m: 1, x0: 0, y_top: 2, low_m: 2, high_m: 2, z_cm_b64: "AAAAAAAAAAA=" },
+    site: [[[[0, 0], [0, 1], [1, 0], [0, 0]]]], buildings: [], neighbours: [], layers: [], trees: [],
+  };
+  const paths: string[] = [];
+  let progress = 100;
+  const engine = createServer((req, res) => {
+    paths.push(req.url ?? "");
+    const json = (value: object) => res.setHeader("Content-Type", "application/json").end(JSON.stringify(value));
+    switch (req.url) {
+      case "/feasibility/projects/7":
+        return json({ id: 7, status: "done", generation: 1, validation: {
+          agent_python_scenario_ids: [15, 13], agent_python_study: {
+            regulatory_rows: [{ label: "Emprise", value: 0, unit: " ", citations: [citation] }],
+            data_center: { power_rows: [{ label: "Réseau", value: "26,5" }] },
+            scenarios: [{ data_center: { power_rows: [] } }, {}],
+          },
+        } });
+      case "/feasibility/projects/7/runs":
+        return json([{ generation: 1, status: "completed", progress_pct: progress, completed_at: "2026-10-01T12:00:00" }]);
+      case "/feasibility/projects/7/scenarios":
+        return json([{ id: 13, name: "Option 1", metrics: { it_power_mw: 5 } }, { id: 15, name: "Option 2", metrics: { it_power_mw: 0 } }]);
+      case "/feasibility/projects/7/assets":
+        return json([{ id: 8, kind: "maquette_view_png", meta: { study_index: 0 } }, { id: 9, kind: "python_study_source_pdf" }]);
+      case "/feasibility/projects/7/maquette?scenario=15":
+        return json({ maquette, files: [{ kind: "maquette_view_png", download_url: "/downloads/assets/8" }] });
+      case "/downloads/assets/8":
+        return res.setHeader("Content-Type", "image/png").end("synthetic picture");
+      default:
+        return res.writeHead(404).end();
+    }
+  });
+  const engineOrigin = await listen(engine);
+  const dir = await mkdtemp(join(tmpdir(), "faisabilis-study-"));
+  const { http, store } = createFaisabilisServer(readConfig({
+    ENGINE_URL: engineOrigin, DATA_DIR: dir, PUBLIC_URL: "https://study.example.test/mcp",
+  }));
+  const origin = await listen(http);
+  t.after(async () => {
+    await Promise.all([close(http), close(engine)]);
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  let requestId = 0;
+  async function rpc(method: string, params: object) {
+    const response = await fetch(`${origin}/mcp`, {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++requestId, method, params }),
+    });
+    const body = await response.text();
+    assert.equal(response.status, 200, body);
+    const json = response.headers.get("Content-Type")?.startsWith("text/event-stream")
+      ? body.split("\n").find((line) => line.startsWith("data: "))?.slice(6) : body;
+    assert.ok(json, body);
+    const message = JSON.parse(json);
+    assert.ok(message.result, JSON.stringify(message.error));
+    return message.result;
+  }
+  const call = (name: string, args: object): Promise<CallToolResult> => rpc("tools/call", { name, arguments: args });
+
+  const summary = await call("get_study", { project_id: 7 });
+  assert.deepEqual(Object.keys(summary.structuredContent ?? {}), ["summary"]);
+  assert.deepEqual([...paths].sort(), ["/feasibility/projects/7", "/feasibility/projects/7/runs", "/feasibility/projects/7/scenarios"]);
+  assert.equal((await fetch(`${origin}/files/studies/7/8`)).status, 404);
+
+  const study = getStudyOutput.parse((await call("get_study", { project_id: 7, sections: ["rules", "power"] })).structuredContent);
+  assert.equal(study.summary.finished_at, "2026-10-01T12:00:00.000Z");
+  assert.equal(study.summary.outcome, "buildable");
+  assert.deepEqual(study.rules, [{ label: "Emprise", value: 0, citations: [citation] }]);
+  assert.deepEqual(study.power, [{ label: "Réseau", value: "26,5" }]);
+  const option = getStudyOutput.parse((await call("get_study", { project_id: 7, scenario_id: 15, sections: ["power"] })).structuredContent);
+  assert.deepEqual(option.power, []);
+  assert.equal(option.summary.table_counts.power, 0);
+  assert.equal((await call("get_study", { project_id: 7, scenario_id: 16 })).isError, true);
+
+  const result = await call("show_study", { project_id: 7, scenario_id: 15 });
+  assert.deepEqual(Object.keys(result.structuredContent ?? {}), ["summary", "scenario_id"]);
+  assert.equal(showStudyOutput.parse(result.structuredContent).scenario_id, 15);
+  assert.deepEqual(result._meta?.maquette, maquette);
+  const panel = await call("panel_study", { project_id: 7, scenario_id: 15 });
+  assert.deepEqual(panel._meta?.maquette, maquette);
+  const { files } = panelStudyOutput.parse(panel.structuredContent);
+  assert.deepEqual(files, [{ kind: "maquette_view_png", scenario_id: 15, url: "https://study.example.test/files/studies/7/8" }]);
+  const picture = await fetch(`${origin}${new URL(files[0]!.url).pathname}`);
+  assert.equal(picture.headers.get("Content-Type"), "image/png");
+  assert.equal(await picture.text(), "synthetic picture");
+  assert.equal((await fetch(`${origin}/files/studies/7/9`)).status, 404);
+  assert.equal((await fetch(`${origin}/files/studies/8/8`)).status, 404);
+
+  const list = await rpc("tools/list", {});
+  const tools: { name: string; _meta: object }[] = list.tools;
+  assert.deepEqual(tools.find((tool) => tool.name === "show_study")?._meta, {
+    ui: { resourceUri: "ui://faisabilis/study-v1" }, "openai/ui": { entrypoints: [{ type: "thread" }] },
+  });
+  assert.deepEqual(tools.find((tool) => tool.name === "panel_study")?._meta, { ui: { visibility: ["app"] } });
+  const resource = (await rpc("resources/read", { uri: "ui://faisabilis/study-v1" })).contents[0];
+  assert.equal(resource.mimeType, "text/html;profile=mcp-app");
+  assert.deepEqual(resource._meta.ui.csp, { resourceDomains: ["https://study.example.test"], connectDomains: [] });
+  assert.match(resource.text, /<script type="module"/);
+  assert.doesNotMatch(resource.text, /<script[^>]*\bsrc=|<link[^>]*\brel=["']?stylesheet/i);
+
+  progress = 99;
+  assert.equal((await call("get_study", { project_id: 7 })).isError, true);
+});

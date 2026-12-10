@@ -152,7 +152,7 @@ test("engine smoke releases its preparation if full response parsing fails", asy
   assert.equal(fake.state.runCalls, 0);
 });
 
-test("MCP exposes the five tools and sends workflow instructions on initialize", async (t) => {
+test("MCP exposes the registered tools and sends workflow instructions on initialize", async (t) => {
   const h = await harness(t);
   const initialization = await h.rpc("initialize", {
     protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "phase-one-tests", version: "1.0.0" },
@@ -170,7 +170,9 @@ test("MCP exposes the five tools and sends workflow instructions on initialize",
     tools: Array<{ name: string; title?: string; description?: string; inputSchema?: object; outputSchema?: object;
       annotations?: Record<string, boolean>; _meta?: { ui?: { resourceUri: string } } }>;
   };
-  assert.deepEqual(tools.map(({ name }) => name), ["check_plot", "launch_study", "study_status", "cancel_study", "list_studies"]);
+  assert.deepEqual(tools.map(({ name }) => name), [
+    "check_plot", "launch_study", "study_status", "cancel_study", "list_studies", "get_study", "show_study", "panel_study",
+  ]);
   for (const tool of tools) {
     assert.ok(tool.title && tool.inputSchema && tool.outputSchema && tool.annotations);
     assert.match(tool.description ?? "", /^Use this when/);
