@@ -6,8 +6,10 @@ const files = [
   "plugin.json",
   "mcp.json",
   "skills/get-started/SKILL.md",
-  "assets/icon.svg",
-  "assets/icon-dark.svg",
+  "assets/logo.png",
+  "assets/logo-dark.png",
+  "assets/icon.png",
+  "assets/icon-dark.png",
 ];
 
 for (const file of files) {

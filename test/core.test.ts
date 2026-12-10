@@ -158,12 +158,16 @@ test("MCP exposes the five tools and sends workflow instructions on initialize",
     protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "phase-one-tests", version: "1.0.0" },
   }) as { instructions?: string };
   const instructions = initialization.instructions?.slice(0, 512) ?? "";
-  for (const clause of [/check_plot/, /before a study says so/, /state the price/, /approve|approval/, /study.completed and study.failed/, /study_status/, /document and page/]) {
+  for (const clause of [
+    /what can be built on a plot in France/, /data center study is available in ChatGPT today/,
+    /check_plot/, /Only a study can say what is allowed/, /document and page/, /plot and price/, /approval/,
+    /reply once/, /End the turn/, /study_status only when asked/, /Skip polling, subscriptions and web search/,
+  ]) {
     assert.match(instructions, clause);
   }
   const { tools } = await h.rpc("tools/list") as {
     tools: Array<{ name: string; title?: string; description?: string; inputSchema?: object; outputSchema?: object;
-      annotations?: Record<string, boolean> }>;
+      annotations?: Record<string, boolean>; _meta?: { ui?: { resourceUri: string } } }>;
   };
   assert.deepEqual(tools.map(({ name }) => name), ["check_plot", "launch_study", "study_status", "cancel_study", "list_studies"]);
   for (const tool of tools) {
@@ -172,6 +176,18 @@ test("MCP exposes the five tools and sends workflow instructions on initialize",
   }
   assert.equal(tools[0]?.annotations?.openWorldHint, true);
   assert.equal(tools[0]?.annotations?.readOnlyHint, true);
+  const uri = tools[0]?._meta?.ui?.resourceUri;
+  assert.ok(uri);
+  const { contents } = await h.rpc("resources/read", { uri }) as {
+    contents: Array<{ uri: string; mimeType: string; text: string;
+      _meta: { ui: { csp: { resourceDomains: string[]; connectDomains: string[] } } } }>;
+  };
+  assert.equal(contents[0]?.uri, uri);
+  assert.equal(contents[0]?.mimeType, "text/html;profile=mcp-app");
+  assert.match(contents[0]?.text ?? "", /<img id="aerial-image"/);
+  assert.match(contents[0]?.text ?? "", /ui\/notifications\/tool-result/);
+  assert.deepEqual(contents[0]?._meta.ui.csp, { resourceDomains: ["https://preview.example.test"], connectDomains: [] });
+  assert.equal(tools[1]?._meta?.ui?.resourceUri, undefined);
   assert.deepEqual(tools[1]?.annotations, { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
   assert.deepEqual(await (await h.fetch("/healthz")).json(), { status: "ok" });
 });
@@ -263,6 +279,21 @@ test("three concurrent approved calls and a fresh equivalent quote share exactly
   assert.equal(replay.attempts_recorded, 4);
   assert.equal(replay.study.run_id, launches[0]?.study.run_id);
   assert.equal(h.fake.runs.size, 1);
+});
+
+test("a paid launch returns one confirmation with the price, cancellation deadline and expected duration", async (t) => {
+  const h = await harness(t);
+  const quote = await h.check();
+  const reply = await h.call("launch_study", { quote_id: quote.quote_id, approved_credits: 5 });
+  const launch = launchStudyOutput.parse(reply.structuredContent);
+  const message = reply.content?.[0];
+  assert.equal(reply.content?.length, 1);
+  assert.ok(message?.type === "text");
+  assert.match(message.text, /The data center study has started/);
+  assert.match(message.text, /The price is 5 credits/);
+  assert.match(message.text, /The free cancellation deadline is .+ UTC/);
+  assert.match(message.text, /about one hour/);
+  assert.match(launch.next, /end the turn.*study_status only when the user asks/);
 });
 
 test("a lost launch response recovers the same run from SQLite after a restart", async (t) => {

@@ -6,18 +6,20 @@ import {
 } from "../shared/contracts.js";
 import { EngineError } from "./engine.js";
 import { ToolError } from "./errors.js";
+import { aerialResourceUri } from "./aerial-preview.js";
 import type { Studies } from "./studies.js";
 
 export const instructions = [
-  "Faisabilis screens French parcels for data centers. Use check_plot for the parcel, aerial photo and price.",
-  "Never state that a use is allowed before a study says so.",
-  "Show the plot and state the price before each paid study. Ask for approval before calling launch_study.",
-  "After launching, subscribe to study.completed and study.failed if available. Otherwise use study_status to follow the run.",
-  "Cite the document and page for planning rules.",
+  "Faisabilis studies what can be built on a plot in France. The data center study is available in ChatGPT today.",
+  "Use check_plot first. Only a study can say what is allowed. Cite the document and page for rules.",
+  "Show the plot and price. Get approval before launch_study.",
+  "After launch, reply once with confirmation, price, the free cancellation deadline, and the duration of about one hour. End the turn.",
+  "Call study_status only when asked. Skip polling, subscriptions and web search.",
 ].join(" ");
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const write = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
+const utcDeadline = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", dateStyle: "medium", timeStyle: "medium" });
 
 function success(data: Record<string, unknown>, text: string, image?: Buffer): CallToolResult {
   const content: ContentBlock[] = [{ type: "text", text }];
@@ -68,6 +70,7 @@ export function registerTools(server: McpServer, studies: Studies): void {
     inputSchema: checkPlotInput,
     outputSchema: checkPlotOutput,
     annotations: { ...readOnly, openWorldHint: true },
+    _meta: { ui: { resourceUri: aerialResourceUri } },
   }, tool(async (input: z.infer<typeof checkPlotInput>) => {
     const result = await studies.checkPlot(input);
     return success(result.data, result.text, result.image);
@@ -81,13 +84,21 @@ export function registerTools(server: McpServer, studies: Studies): void {
     annotations: write,
   }, tool(async (input: z.infer<typeof launchStudyInput>) => {
     const data = await studies.launch(input);
-    const action = data.replayed ? "Returning the existing study." : "The paid study was launched.";
-    return success(data, `${action} Current status is ${data.study.status}. Follow it with study_status.`);
+    const { credits_charged: price, free_cancel_until: deadline, status } = data.study;
+    const confirmation = data.replayed ? `This data center study was already launched and is ${status.replaceAll("_", " ")}.`
+      : "The data center study has started.";
+    const cancellation = deadline
+      ? `The free cancellation deadline is ${utcDeadline.format(new Date(deadline))} UTC.`
+      : "The free cancellation deadline is unavailable.";
+    return success(data, [
+      confirmation, `The price is ${price} ${price === 1 ? "credit" : "credits"}.`, cancellation,
+      "A study takes about one hour from launch.",
+    ].join(" "));
   }));
 
   server.registerTool("study_status", {
     title: "Follow a study",
-    description: "Use this when you need the current status, progress or activity for a study already launched through Faisabilis.",
+    description: "Use this when the user asks for the current status, progress or activity of a study launched through Faisabilis.",
     inputSchema: studyLookupInput,
     outputSchema: studyStatusOutput,
     annotations: readOnly,
@@ -108,7 +119,7 @@ export function registerTools(server: McpServer, studies: Studies): void {
   }, tool(async (input: z.infer<typeof studyLookupInput>) => {
     const data = await studies.cancel(input);
     const message = data.status === "cancellation_requested"
-      ? "Cancellation requested. Use study_status to confirm when the study stops."
+      ? "Cancellation requested."
       : `Study status is ${data.status}.`;
     return success(data, message);
   }));

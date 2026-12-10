@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { createMcpHandler, localhostAllowedOrigins, McpServer, validateOriginHeader } from "@modelcontextprotocol/server";
 import { OpenAIExtensions } from "@openai/mcp-extensions/server";
+import { registerAerialPreview } from "./aerial-preview.js";
 import type { Config } from "./config.js";
 import { EngineClient } from "./engine.js";
 import { Geography } from "./geography.js";
@@ -21,10 +22,11 @@ export function createFaisabilisServer(config: Config, options: Options = {}) {
   const engine = options.engine ?? new EngineClient(config.engineUrl);
   const studies = new Studies(config, store, engine, options.geography ?? new Geography(), options.now);
   const mcp = createMcpHandler(() => {
-    const server = new McpServer({ name: "faisabilis", title: "Faisabilis", version: "0.1.0" }, {
+    const server = new McpServer({ name: "faisabilis", title: "Faisabilis", version: "0.1.1" }, {
       instructions, logger: {},
     });
     new OpenAIExtensions(server);
+    registerAerialPreview(server, config.publicUrl.origin);
     registerTools(server, studies);
     return server;
   }, { legacy: "stateless", logger: {} });

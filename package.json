@@ -1,6 +1,6 @@
 {
   "name": "faisabilis-for-chatgpt",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,11 +8,12 @@
   },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "tsx src/server/index.ts",
-    "build": "tsc -p tsconfig.build.json",
+    "dev": "pnpm build:aerial && tsx src/server/index.ts",
+    "build": "tsc -p tsconfig.build.json && pnpm build:aerial",
+    "build:aerial": "esbuild src/ui/aerial.ts --bundle --format=esm --minify --target=es2022 --outfile=dist/ui/aerial.js",
     "start": "node dist/server/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/*.test.ts",
+    "test": "pnpm build:aerial && tsx --test test/*.test.ts",
     "smoke:engine": "tsx scripts/smoke-engine.ts",
     "fake-engine": "tsx scripts/fake-engine.ts",
     "package": "node scripts/package-plugin.mjs"
@@ -23,7 +24,9 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
     "@types/node": "^22.20.8",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3"
   }
