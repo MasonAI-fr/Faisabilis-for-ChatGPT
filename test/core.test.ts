@@ -37,7 +37,7 @@ function publicServices(input: RequestInfo | URL): Promise<Response> {
     assert.equal(url.searchParams.get("code_insee"), commune.code);
     assert.equal(url.searchParams.get("section"), "AB");
     const number = url.searchParams.get("numero");
-    const found = number === "0007" || number === "0008";
+    const found = number !== null && ["0007", "0008", "0009"].includes(number);
     return Promise.resolve(Response.json({
       features: found ? [{
         properties: { idu: `40991000AB${number}`, contenance: 12345 },
@@ -111,6 +111,7 @@ async function harness(t: TestContext, { limit = 3, startAt = new Date(2026, 0, 
   return {
     call, rpc, fetch: (path: string, opts?: RequestInit) => fetch(new URL(path, base), opts),
     fake: fake.state,
+    engine,
     tick: (ms: number) => { now += ms; },
     check: async (input = reference) => checkPlotOutput.parse((await call("check_plot", input)).structuredContent),
     attempts: () => {
@@ -156,26 +157,44 @@ test("MCP exposes the registered tools and sends workflow instructions on initia
   const h = await harness(t);
   const initialization = await h.rpc("initialize", {
     protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "phase-one-tests", version: "1.0.0" },
-  }) as { instructions?: string };
+  }) as { instructions?: string; capabilities: { experimental?: Record<string, unknown> } };
   const instructions = initialization.instructions?.slice(0, 512) ?? "";
   for (const clause of [
     /what can be built on a plot in France/, /data center study is available in ChatGPT today/,
-    /check_plot/, /Only a study can say what is allowed/, /document and page/, /plot and price/, /approval/,
-    /subscribe to study\.completed and study\.failed for the run_id/, /Confirm once/, /End the turn/,
+    /check_plot/, /Only a study can say what is allowed/, /document and page/, /plot and price/, /approval for each launch_study/,
+    /For monitoring requests, subscribe to study\.completed and study\.failed for the run_id/, /confirm once/, /End the turn/,
     /study_status only when asked/, /Do not poll or search the web/,
   ]) {
     assert.match(instructions, clause);
   }
+  assert.match(initialization.instructions ?? "", /Reuse a matching study reported by already_studied/);
+  assert.match(initialization.instructions ?? "", /read summary, rules and power with get_study/);
+  const settings = { readTool: "settings.read", updateTool: "settings.update" };
+  assert.deepEqual(initialization.capabilities.experimental?.["openai/settings"], settings);
+  const discovery = await h.rpc("server/discover", {
+    _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "phase-four-tests", version: "1.0.0" },
+      "io.modelcontextprotocol/clientCapabilities": {},
+    },
+  }, { "MCP-Protocol-Version": "2026-07-28", "MCP-Method": "server/discover" }) as {
+    capabilities: { extensions?: Record<string, unknown> };
+  };
+  assert.deepEqual(discovery.capabilities.extensions?.["openai/settings"], settings);
   const { tools } = await h.rpc("tools/list") as {
     tools: Array<{ name: string; title?: string; description?: string; inputSchema?: object; outputSchema?: object;
-      annotations?: Record<string, boolean>; _meta?: { ui?: { resourceUri: string } } }>;
+      annotations?: Record<string, boolean>; _meta?: { ui?: { resourceUri?: string; visibility?: string[] } } }>;
   };
   assert.deepEqual(tools.map(({ name }) => name), [
-    "check_plot", "launch_study", "study_status", "cancel_study", "list_studies", "get_study", "show_study", "panel_study",
+    "check_plot", "launch_study", "study_status", "cancel_study", "list_studies",
+    "settings.read", "settings.update", "get_study", "show_study", "panel_study", "panel_source_page",
   ]);
   for (const tool of tools) {
     assert.ok(tool.title && tool.inputSchema && tool.outputSchema && tool.annotations);
     assert.match(tool.description ?? "", /^Use this when/);
+  }
+  for (const name of Object.values(settings)) {
+    assert.deepEqual(tools.find((tool) => tool.name === name)?._meta?.ui?.visibility, ["app"]);
   }
   assert.equal(tools[0]?.annotations?.openWorldHint, true);
   assert.equal(tools[0]?.annotations?.readOnlyHint, true);
@@ -296,7 +315,7 @@ test("a paid launch returns one confirmation with the price, cancellation deadli
   assert.match(message.text, /The price is 5 credits/);
   assert.match(message.text, /The free cancellation deadline is .+ UTC/);
   assert.match(message.text, /about one hour/);
-  assert.match(message.text, /Subscribe to study\.completed and study\.failed for this run_id/);
+  assert.match(message.text, /If the user requested monitoring, subscribe to study\.completed and study\.failed for this run_id/);
   assert.match(launch.next, /end the turn.*study_status only when the user asks/);
 });
 
@@ -365,11 +384,102 @@ test("the daily limit blocks a different study and permits replay of the approve
   const other = await h.check({ ...reference, number: "8" });
   const first = await h.call("launch_study", { quote_id: quote.quote_id, approved_credits: 5 });
   assert.ok(!first.isError);
-  expectError(await h.call("launch_study", { quote_id: other.quote_id, approved_credits: 5 }), /daily limit is 1 study.*DAILY_STUDY_LIMIT/);
+  expectError(await h.call("launch_study", { quote_id: other.quote_id, approved_credits: 5 }), /daily limit is 1 study.*Faisabilis plugin details/);
   const repeated = launchStudyOutput.parse((await h.call("launch_study", { quote_id: quote.quote_id, approved_credits: 5 })).structuredContent);
   assert.equal(repeated.study.run_id, launchStudyOutput.parse(first.structuredContent).study.run_id);
   assert.equal(h.fake.prepareCalls, 1);
   assert.deepEqual(h.attempts(), ["launched", "refused_limit", "returned_existing"]);
+});
+
+test("changing the native daily limit from two to three admits a previously refused third study", async (t) => {
+  const h = await harness(t, { limit: 4 });
+  const initial = (await h.call("settings.read")).structuredContent as {
+    values: { dailyStudyLimit: number }; schema: { properties: Record<string, object> };
+  };
+  assert.equal(initial.values.dailyStudyLimit, 4);
+  assert.deepEqual(initial.schema.properties.dailyStudyLimit, {
+    type: "integer", minimum: 0, maximum: 10, title: "Daily study limit",
+    description: "Maximum new paid studies per day. Set to zero to pause new launches.",
+  });
+  const setLimit = (dailyStudyLimit: number) => h.call("settings.update", { set: { dailyStudyLimit } });
+  assert.deepEqual((await setLimit(2)).structuredContent, { values: { dailyStudyLimit: 2 } });
+  assert.equal((await setLimit(11)).isError, true);
+  assert.equal((await setLimit(2.5)).isError, true);
+
+  const args = await Promise.all(["7", "8", "9"].map(async (number) => {
+    const quote = await h.check({ ...reference, number });
+    return { quote_id: quote.quote_id, approved_credits: quote.study.credits_required };
+  }));
+  const [first, second, third] = args;
+  assert.ok(first && second && third);
+  const a = launchStudyOutput.parse((await h.call("launch_study", first)).structuredContent);
+  const b = launchStudyOutput.parse((await h.call("launch_study", second)).structuredContent);
+  assert.notEqual(a.study.run_id, b.study.run_id);
+  expectError(await h.call("launch_study", third), /daily limit is 2 studies.*Faisabilis plugin details/);
+  assert.deepEqual(h.attempts(), ["launched", "launched", "refused_limit"]);
+  assert.equal(h.fake.prepareCalls, 2);
+
+  assert.deepEqual((await setLimit(3)).structuredContent, { values: { dailyStudyLimit: 3 } });
+  const c = launchStudyOutput.parse((await h.call("launch_study", third)).structuredContent);
+  assert.equal(c.replayed, false);
+  assert.equal(c.attempts_recorded, 2);
+  assert.equal(h.fake.runs.size, 3);
+  assert.deepEqual(h.attempts(), ["launched", "launched", "refused_limit", "launched"]);
+  await h.restart();
+  const restored = (await h.call("settings.read")).structuredContent as { values: { dailyStudyLimit: number } };
+  assert.equal(restored.values.dailyStudyLimit, 3);
+});
+
+test("lowering the daily limit during preparation releases the hold before launch", async (t) => {
+  const h = await harness(t);
+  const quote = await h.check();
+  let preparationReady!: () => void;
+  let continueLaunch!: () => void;
+  const ready = new Promise<void>((resolve) => { preparationReady = resolve; });
+  const pause = new Promise<void>((resolve) => { continueLaunch = resolve; });
+  const prepare = h.engine.prepare.bind(h.engine);
+  h.engine.prepare = async (...args) => {
+    const result = await prepare(...args);
+    preparationReady();
+    await pause;
+    return result;
+  };
+
+  const launch = h.call("launch_study", { quote_id: quote.quote_id, approved_credits: quote.study.credits_required });
+  try {
+    await Promise.race([ready, launch.then(() => { throw new Error("Launch completed before preparation was paused."); })]);
+    const paused = await h.call("settings.update", { set: { dailyStudyLimit: 0 } });
+    assert.deepEqual(paused.structuredContent, { values: { dailyStudyLimit: 0 } });
+  } finally {
+    continueLaunch();
+  }
+  expectError(await launch, /daily limit is 0 studies/);
+  assert.equal(h.fake.releases, 1);
+  assert.equal(h.fake.runCalls, 0);
+  assert.deepEqual(h.attempts(), ["refused_limit"]);
+});
+
+test("check_plot reports today's matching study and its refreshed status", async (t) => {
+  const h = await harness(t);
+  const quote = await h.check();
+  const launched = launchStudyOutput.parse((await h.call("launch_study", {
+    quote_id: quote.quote_id, approved_credits: quote.study.credits_required,
+  })).structuredContent);
+  const run = h.fake.runs.get(launched.study.run_id);
+  assert.ok(run);
+  run.status = "running";
+  const reply = await h.call("check_plot", { cadastral_id: parcelId });
+  const repeated = checkPlotOutput.parse(reply.structuredContent);
+  assert.equal(repeated.already_studied?.study_id, launched.study.study_id);
+  assert.equal(repeated.already_studied?.status, "running");
+  const text = reply.content?.[0];
+  assert.ok(text?.type === "text");
+  assert.match(text.text, /already launched today.*status is running/);
+  const newProgramme = await h.call("check_plot", { cadastral_id: parcelId, target_it_mw: 6 });
+  assert.equal(checkPlotOutput.parse(newProgramme.structuredContent).already_studied, null);
+  h.tick(24 * 60 * 60_000);
+  assert.equal((await h.check()).already_studied, null);
+  assert.equal(h.fake.runCalls, 1);
 });
 
 test("invalid, unknown, wrong-price and expired launch calls are individually recorded", async (t) => {

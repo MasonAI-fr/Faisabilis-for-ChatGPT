@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const files = [
-  "plugin.json", "mcp.json", "skills/get-started/SKILL.md",
+  "plugin.json", "mcp.json", "skills/get-started/SKILL.md", "skills/site-hunt/SKILL.md",
   "assets/logo.png", "assets/logo-dark.png", "assets/icon.png", "assets/icon-dark.png",
 ];
 
 test("package creates a portable draft ZIP with square theme icons and only the approved files", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "faisabilis-package-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const file of files) {
+  for (const file of [...files, ".agents/plugins/faisabilis.app.json", ".agents/plugins/marketplace.json"]) {
     const destination = join(root, file);
     await mkdir(dirname(destination), { recursive: true });
     await copyFile(file, destination);
@@ -56,4 +56,19 @@ test("package creates a portable draft ZIP with square theme icons and only the 
     },
   });
   assert.match(read("skills/get-started/SKILL.md"), /^---\nname: get-started\ndescription: [^\n]+\n---\n/);
+  assert.match(read("skills/site-hunt/SKILL.md"), /^---\nname: site-hunt\ndescription: [^\n]+\n---\n/);
+  assert.equal(extension.apps, undefined);
+
+  const marketplace = JSON.parse(await readFile(join(root, ".agents/plugins/marketplace.json"), "utf8"));
+  const work = join(root, marketplace.plugins[0].source.path);
+  const localManifest = JSON.parse(await readFile(join(work, ".codex-plugin/plugin.json"), "utf8"));
+  assert.equal(localManifest.name, manifest.name);
+  assert.equal(localManifest.skills, "./skills/");
+  assert.equal(localManifest.apps, "./.app.json");
+  assert.equal(localManifest.mcpServers, undefined);
+  assert.deepEqual(JSON.parse(await readFile(join(work, localManifest.apps), "utf8")), {
+    apps: { faisabilis: { id: "plugin_asdk_app_6b1a5c64dc0c8191b34339a2461d59f2" } },
+  });
+  assert.equal(await readFile(join(work, localManifest.skills, "site-hunt/SKILL.md"), "utf8"), read("skills/site-hunt/SKILL.md"));
+  await assert.rejects(readFile(join(work, "mcp.json")), { code: "ENOENT" });
 });

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Plot, PlotCheckStatus, RunStatus, Study } from "../shared/contracts.js";
 import type { Draft, Run } from "./engine.js";
 import type { StudyEventName } from "./events/definitions.js";
+import { maxDailyStudyLimit } from "./config.js";
 
 export type Quote = {
   quote_id: string;
@@ -123,6 +124,11 @@ export class Store {
         approved_credits INTEGER,
         attempted_at INTEGER NOT NULL,
         outcome TEXT NOT NULL DEFAULT 'received'
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY CHECK (key = 'dailyStudyLimit'),
+        value INTEGER NOT NULL CHECK (value BETWEEN 0 AND ${maxDailyStudyLimit})
       ) STRICT;
 
       CREATE INDEX IF NOT EXISTS studies_scope ON studies(scope_key, day);
@@ -375,19 +381,39 @@ export class Store {
     return Number(row?.count);
   }
 
-  admit(study: StoredStudy | undefined, studyKey: string, scopeKey: string, quoteId: string, day: string, limit: number) {
+  dailyStudyLimit(defaultLimit: number): number {
+    const setting = this.db.prepare("SELECT value FROM settings WHERE key = 'dailyStudyLimit'").get();
+    return Number(setting?.value ?? defaultLimit);
+  }
+
+  setDailyStudyLimit(limit: number): void {
+    this.db.prepare(`
+      INSERT INTO settings (key, value) VALUES ('dailyStudyLimit', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(limit);
+  }
+
+  private reachedDailyLimit(studyKey: string, day: string, defaultLimit: number): number | undefined {
+    const limit = this.dailyStudyLimit(defaultLimit);
+    const row = this.db.prepare(`
+      SELECT count(*) AS count FROM studies WHERE study_key != ? AND (launched_day = ? OR pending_credits IS NOT NULL)
+    `).get(studyKey, day);
+    return Number(row?.count) >= limit ? limit : undefined;
+  }
+
+  admit(
+    study: StoredStudy | undefined, studyKey: string, scopeKey: string, quoteId: string, day: string, defaultLimit: number,
+  ): { study: StoredStudy } | { limit: number } {
     return this.transaction(() => {
-      const row = this.db.prepare(`
-        SELECT count(*) AS count FROM studies WHERE study_key != ? AND (launched_day = ? OR pending_credits IS NOT NULL)
-      `).get(studyKey, day);
-      if (Number(row?.count) >= limit) return undefined;
-      if (study) return study;
+      const limit = this.reachedDailyLimit(studyKey, day, defaultLimit);
+      if (limit !== undefined) return { limit };
+      if (study) return { study };
       const studyId = randomUUID();
       this.db.prepare("INSERT INTO studies (study_key, scope_key, day, study_id, quote_id) VALUES (?, ?, ?, ?, ?)")
         .run(studyKey, scopeKey, day, studyId, quoteId);
-      return {
+      return { study: {
         study_key: studyKey, study_id: studyId, quote_id: quoteId, preparation_attempt: 1, pending_credits: null,
-      };
+      } };
     });
   }
 
@@ -402,6 +428,14 @@ export class Store {
   markPending(studyKey: string, credits: number | null): void {
     this.db.prepare("UPDATE studies SET pending_credits = ? WHERE study_key = ? AND run_id IS NULL")
       .run(credits, studyKey);
+  }
+
+  reserveRun(studyKey: string, credits: number, day: string, defaultLimit: number): number | undefined {
+    return this.transaction(() => {
+      const limit = this.reachedDailyLimit(studyKey, day, defaultLimit);
+      if (limit === undefined) this.markPending(studyKey, credits);
+      return limit;
+    });
   }
 
   saveLaunch(study: StoredStudy, run: Run, credits: number, freeCancelUntil: string | null, attemptId: number, replayed: boolean): Study {

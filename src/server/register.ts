@@ -7,14 +7,18 @@ import {
 import { EngineError } from "./engine.js";
 import { ToolError } from "./errors.js";
 import { aerialResourceUri } from "./aerial-preview.js";
+import { registerStudySettings } from "./settings.js";
 import type { Studies } from "./studies.js";
 
 export const instructions = [
   "Faisabilis studies what can be built on a plot in France. The data center study is available in ChatGPT today.",
-  "Use check_plot first. Only a study can say what is allowed. Cite the document and page for rules.",
-  "Show the plot and price. Get approval before launch_study.",
-  "After launch, subscribe to study.completed and study.failed for the run_id. Confirm once with the price, free cancellation deadline and typical duration. End the turn.",
+  "Use check_plot first. Only a study can say what is allowed. Cite the document and page.",
+  "Show the plot and price. Get approval for each launch_study.",
+  "After launch, confirm once with price, free cancellation deadline and duration. For monitoring requests, subscribe to study.completed and study.failed for the run_id. End the turn.",
   "Call study_status only when asked. Do not poll or search the web.",
+  "Reuse a matching study reported by already_studied. Honor the user's study cap and the daily limit.",
+  "When a study finishes, read summary, rules and power with get_study. Compare outcomes, estimated IT power, connection voltage, grid connection and the decisive rule.",
+  "When a site has no capacity, offer a plot from alternatives and a draft from operator_request. Use figures from tool results.",
 ].join(" ");
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -68,7 +72,7 @@ export function registerTools(server: McpServer, studies: Studies): void {
 
   server.registerTool("check_plot", {
     title: "Check a plot",
-    description: "Use this when you need a French plot's area, indicative planning zone, aerial photo and study price. The zone is a hint. Never state that a data center is allowed from this check.",
+    description: "Use this when you need a French plot's area, indicative planning zone, aerial photo, study price or status of a matching study launched today. The zone is a hint. Never state that a data center is allowed from this check.",
     inputSchema: checkPlotInput,
     outputSchema: checkPlotOutput,
     annotations: { ...readOnly, openWorldHint: true },
@@ -137,4 +141,6 @@ export function registerTools(server: McpServer, studies: Studies): void {
     const count = data.studies.length;
     return success(data, count ? `${count} ${count === 1 ? "study" : "studies"}, newest first.` : "There are no launched studies.");
   }));
+
+  registerStudySettings(server, studies);
 }

@@ -12,7 +12,7 @@ import { Geography } from "./geography.js";
 import { localDay, Store, type AttemptOutcome, type Quote, type StoredStudy } from "./store.js";
 
 const quoteTtlMs = 30 * 60_000;
-const launchNext = "Subscribe to study.completed and study.failed for this run_id. Confirm once and end the turn. Call study_status only when the user asks for progress. Do not poll or search the web.";
+const launchNext = "Confirm once and end the turn for a launch-only request. If the user requested monitoring, subscribe to study.completed and study.failed for this run_id. Call study_status only when the user asks for progress. Do not poll or search the web.";
 const checkStatusText: Record<PlotCheckStatus, string> = {
   studyable: "A study is available.",
   contact: "Contact Faisabilis for a study covering this many planning zones.",
@@ -51,6 +51,13 @@ class LaunchRefusal extends ToolError {
   constructor(readonly outcome: AttemptOutcome, message: string, details?: Record<string, unknown>) {
     super(message, details);
   }
+}
+
+function dailyLimitRefusal(limit: number, releaseNote = ""): LaunchRefusal {
+  return new LaunchRefusal(
+    "refused_limit",
+    `The daily limit is ${limit} ${limit === 1 ? "study" : "studies"}. Change Daily study limit on the Faisabilis plugin details page or try tomorrow.${releaseNote}`,
+  );
 }
 
 function digest(value: object): string {
@@ -94,6 +101,14 @@ export class Studies {
     private readonly now = Date.now,
   ) {}
 
+  dailyStudyLimit(): number {
+    return this.store.dailyStudyLimit(this.config.dailyStudyLimit);
+  }
+
+  setDailyStudyLimit(limit: number): void {
+    this.store.setDailyStudyLimit(limit);
+  }
+
   async checkPlot(input: CheckPlotInput): Promise<{ data: CheckPlot; text: string; image?: Buffer }> {
     const parcel = await this.geography.parcel(input);
     const draft = dataCenterDraft(parcel, input.target_it_mw);
@@ -136,15 +151,19 @@ export class Studies {
     const created_at = this.now();
     this.store.saveQuote({ quote_id, draft, plot, status: priced.status, credits, created_at });
     const existing = this.store.launchedToday(scopeKey, localDay(created_at));
+    const already_studied = existing ? publicStudy(existing) : null;
     const data: CheckPlot = {
       quote_id, plot,
       study: { status: priced.status, credits_required: credits ?? undefined, duration_note: "about one hour" },
-      already_studied: existing ? publicStudy(existing) : null,
+      already_studied,
       permission_note: permissionNote,
     };
     const text = [
       `${parcel.commune} · ${section} ${number}${parcel.area !== undefined ? ` · ${parcel.area} m²` : ""}${plot.zone ? ` · zone ${plot.zone.label}` : ""}.`,
       credits === null ? checkStatusText[priced.status] : `A study costs ${credits} credits and takes about one hour.`,
+      ...(already_studied
+        ? [`A study for this plot and programme was already launched today. Its status is ${already_studied.status.replaceAll("_", " ")}.`]
+        : []),
       plot.aerial_url ? `[IGN aerial photo](${plot.aerial_url})` : "The aerial photo is currently unavailable.",
       permissionNote,
     ].join(" ");
@@ -212,12 +231,9 @@ export class Studies {
       }
     }
 
-    const limit = this.config.dailyStudyLimit;
-    let study = this.store.admit(existing, studyKey, scopeKey, quote.quote_id, day, limit);
-    if (!study) {
-      throw new LaunchRefusal("refused_limit",
-        `The daily limit is ${limit} ${limit === 1 ? "study" : "studies"}. Try tomorrow or ask the server operator to change DAILY_STUDY_LIMIT.`);
-    }
+    const admission = this.store.admit(existing, studyKey, scopeKey, quote.quote_id, day, this.config.dailyStudyLimit);
+    if ("limit" in admission) throw dailyLimitRefusal(admission.limit);
+    let { study } = admission;
     if (existing && !preparation) preparation = await this.engine.preparationByRequest(requestId(study));
     if (preparation?.status === "expired" || preparation?.status === "released") {
       if (study.preparation_attempt >= 99) {
@@ -247,15 +263,7 @@ export class Studies {
     const priceChanged = preparation.credits_required !== approved;
     if (!parcelChanged && !priceChanged) return;
 
-    let releaseNote = "";
-    if (preparation.status === "ready") {
-      const released = await this.engine.release(preparation.preparation_id).catch(() => undefined);
-      if (released?.status === "released" || released?.status === "expired") {
-        this.store.markPending(study.study_key, null);
-      } else if (!released) {
-        releaseNote = " The engine did not confirm that it released the preparation.";
-      }
-    }
+    const releaseNote = preparation.status === "ready" ? await this.releasePreparation(study, preparation) : "";
     const changes = [
       priceChanged && (preparation.credits_required == null
         ? "The engine could no longer confirm the price."
@@ -268,13 +276,29 @@ export class Studies {
     });
   }
 
+  private async releasePreparation(study: StoredStudy, preparation: Preparation): Promise<string> {
+    const released = await this.engine.release(preparation.preparation_id).catch(() => undefined);
+    if (released?.status === "released" || released?.status === "expired") {
+      this.store.markPending(study.study_key, null);
+      return "";
+    }
+    return " The engine did not confirm that it released the preparation.";
+  }
+
   private async saveRun(
     study: StoredStudy, preparation: Preparation, credits: number, attemptId: number, replayed: boolean,
   ): Promise<LaunchStudy> {
     if (!preparation.input_fingerprint) {
       throw new LaunchRefusal("retryable", "The engine omitted the preparation fingerprint. Retry this approved quote later.");
     }
-    this.store.markPending(study.study_key, credits);
+    if (replayed) {
+      this.store.markPending(study.study_key, credits);
+    } else {
+      const limit = this.store.reserveRun(study.study_key, credits, localDay(this.now()), this.config.dailyStudyLimit);
+      if (limit !== undefined) {
+        throw dailyLimitRefusal(limit, await this.releasePreparation(study, preparation));
+      }
+    }
     let run: Run;
     try {
       const result = await this.engine.launch(preparation.preparation_id, preparation.input_fingerprint);
