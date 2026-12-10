@@ -43,6 +43,19 @@ function studyRpc(origin: string) {
   };
 }
 
+function assertPanelGuidance(result: CallToolResult) {
+  assert.deepEqual(showStudyOutput.parse(result.structuredContent).panel, {
+    tool: "show_study",
+    views: ["Study", "Sources", "Pictures"],
+    offer_report_pdf: "only_when_user_asks_for_a_file",
+  });
+  const [message] = result.content ?? [];
+  assert.ok(message?.type === "text");
+  assert.match(message.text, /Direct the user to Study, Sources, and Pictures in the panel\./);
+  assert.match(message.text, /Offer the report PDF only when the user asks for a file\./);
+  return message.text;
+}
+
 test("a listed report works after the server restarts while the study is still published", async (t) => {
   let generation = 1;
   let progress = 100;
@@ -175,9 +188,12 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   const call = (name: string, args: object): Promise<CallToolResult> => rpc("tools/call", { name, arguments: args });
 
   const summary = await call("get_study", { project_id: 7 });
-  assert.deepEqual(Object.keys(summary.structuredContent ?? {}), ["summary"]);
+  assert.deepEqual(Object.keys(summary.structuredContent ?? {}), ["summary", "panel"]);
+  assert.match(assertPanelGuidance(summary), /Open the panel with show_study\./);
   assert.deepEqual([...paths].sort(), ["/feasibility/projects/7", "/feasibility/projects/7/runs", "/feasibility/projects/7/scenarios"]);
-  assert.deepEqual((await call("show_study", {}))._meta, { view: "list" });
+  const listPanel = await call("show_study", {});
+  assert.deepEqual(listPanel._meta, { view: "list" });
+  assert.match(assertPanelGuidance(listPanel), /Choose a study/);
   assert.equal((await fetch(`${origin}/files/studies/7/8`, { method: "HEAD" })).status, 200);
 
   const study = getStudyOutput.parse((await call("get_study", { project_id: 7, sections: ["rules", "power", ...readingSections] })).structuredContent);
@@ -196,7 +212,8 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   assert.equal((await call("get_study", { project_id: 7, scenario_id: 16 })).isError, true);
 
   const result = await call("show_study", { project_id: 7, scenario_id: 15 });
-  assert.deepEqual(Object.keys(result.structuredContent ?? {}), ["summary", "scenario_id"]);
+  assert.deepEqual(Object.keys(result.structuredContent ?? {}), ["summary", "scenario_id", "panel"]);
+  assert.match(assertPanelGuidance(result), /Opened the Faisabilis study panel\./);
   const shown = showStudyOutput.parse(result.structuredContent);
   assert.equal(shown.scenario_id, 15);
   assert.equal(shown.summary?.options[1]?.grid_request_mva, 9.13);

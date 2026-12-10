@@ -4,7 +4,7 @@ import type { OpenAIUiResourceMetadata, OpenAIUiToolMetadata } from "@openai/mcp
 import {
   getStudyInput, getStudyOutput, panelSourcePageInput, panelSourcePageOutput, panelStudyInput, panelStudyOutput,
   showStudyInput, showStudyOutput, tableSections,
-  type GetStudyInput, type PanelSourcePageInput, type PanelStudyInput, type ShowStudyInput,
+  type GetStudy, type GetStudyInput, type PanelSourcePageInput, type PanelStudyInput, type ShowStudyInput,
 } from "../../shared/study-results.js";
 import { roundModelFigure, studySummaryForModel } from "../../shared/study-presentation.js";
 import { ToolError } from "../errors.js";
@@ -14,6 +14,13 @@ import type { StudyResults } from "./study-results.js";
 const uri = "ui://faisabilis/study-v1";
 const mimeType = "text/html;profile=mcp-app";
 const bundle = new URL("../../../dist/app/app.html", import.meta.url);
+const panel = {
+  tool: "show_study",
+  views: ["Study", "Sources", "Pictures"],
+  offer_report_pdf: "only_when_user_asks_for_a_file",
+} satisfies GetStudy["panel"];
+const panelReading = "Direct the user to Study, Sources, and Pictures in the panel. Offer the report PDF only when the user asks for a file.";
+const openPanel = `Open the panel with show_study. ${panelReading}`;
 
 export function registerStudyResults(server: McpServer, studies: StudyResults, publicOrigin: string): void {
   server.registerResource("faisabilis-study", uri, { title: "Faisabilis study", mimeType }, async () => ({
@@ -29,7 +36,7 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
 
   server.registerTool("get_study", {
     title: "Read a finished study",
-    description: "Use this when you need a finished study's outcome, options, cited rules or grid figures. Quote the rules as written and cite the document and PDF page. Say ‘the study estimates’ when reporting power figures. The grid operator must confirm capacity.",
+    description: `Use this when you need a finished study's outcome, options, cited rules or grid figures. Quote the rules as written and cite the document and PDF page. Say ‘the study estimates’ when reporting power figures. The grid operator must confirm capacity. ${openPanel}`,
     inputSchema: getStudyInput,
     outputSchema: getStudyOutput,
     annotations: readOnly,
@@ -41,12 +48,12 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
       const rows = data[section];
       if (rows) data[section] = rows.map((row) => typeof row.value === "number" ? { ...row, value: roundModelFigure(row.value) } : row);
     }
-    return success(data, `Finished Faisabilis study for ${data.summary.plot.commune ?? `project ${data.summary.project_id}`}. Grid capacity must be confirmed by the operator.`);
+    return success({ ...data, panel }, `Finished Faisabilis study for ${data.summary.plot.commune ?? `project ${data.summary.project_id}`}. Grid capacity must be confirmed by the operator. ${openPanel}`);
   }));
 
   server.registerTool("show_study", {
     title: "Faisabilis study",
-    description: "Use this when the user wants to see a finished study, its options or the 3D view beside the conversation.",
+    description: `Use this when the user wants to see a finished study, its options or the 3D view beside the conversation. ${panelReading}`,
     inputSchema: showStudyInput,
     outputSchema: showStudyOutput,
     annotations: readOnly,
@@ -57,11 +64,11 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
   }, tool(async ({ project_id, scenario_id }: ShowStudyInput) => {
     if (project_id === undefined) {
       if (scenario_id !== undefined) throw new ToolError("Provide the project ID to open a particular option.");
-      return { ...success({}, "Choose a study from the Faisabilis panel."), _meta: { view: "list" } };
+      return { ...success({ panel }, `Choose a study from the Faisabilis panel. ${panelReading}`), _meta: { view: "list" } };
     }
     const { data, maquette } = await studies.panel({ project_id, scenario_id });
     return {
-      ...success({ summary: studySummaryForModel(data.summary), scenario_id: data.scenario_id }, "Opened the Faisabilis study panel."),
+      ...success({ summary: studySummaryForModel(data.summary), scenario_id: data.scenario_id, panel }, `Opened the Faisabilis study panel. ${panelReading}`),
       _meta: { summary: data.summary, rules: data.rules, maquette, files: data.files, reading: data.reading },
     };
   }));

@@ -85,9 +85,15 @@ export const studyFileKind = z.enum([
 ]);
 const studyFiles = z.array(z.object({ kind: studyFileKind, scenario_id: scenarioId.optional(), url: z.url() }));
 const rows = z.array(studyRow).optional();
+const studyPanel = z.object({
+  tool: z.literal("show_study").describe("The tool that opens the study panel."),
+  views: z.array(z.enum(["Study", "Sources", "Pictures"])).describe("Direct the user to these views to read the study."),
+  offer_report_pdf: z.literal("only_when_user_asks_for_a_file"),
+});
 
 export const getStudyOutput = z.object({
   summary: studySummary,
+  panel: studyPanel,
   scenario_id: scenarioId.optional(),
   rules: rows,
   power: rows,
@@ -103,7 +109,7 @@ export const getStudyOutput = z.object({
   files: studyFiles.optional(),
 });
 
-export const showStudyOutput = getStudyOutput.pick({ summary: true, scenario_id: true })
+export const showStudyOutput = getStudyOutput.pick({ summary: true, scenario_id: true, panel: true })
   .partial({ summary: true });
 const studyReading = getStudyOutput.pick({ risks: true, procedures: true, next_studies: true });
 export const panelStudyOutput = getStudyOutput.pick({ summary: true, scenario_id: true, rules: true, files: true })

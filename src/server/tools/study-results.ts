@@ -13,6 +13,7 @@ const assetPath = /^\/files\/studies\/([1-9]\d*)\/([1-9]\d*)$/;
 const maquettePngPath = /^\/downloads\/assets\/([1-9]\d*)$/;
 const documentHash = /^[a-f0-9]{64}$/i;
 type TrackedStudy = NonNullable<ReturnType<Store["lookupStudy"]>>;
+type StudyData = Omit<GetStudy, "panel">;
 
 function foldDocumentName(name: string): string {
   return name.normalize("NFKD").replace(/\p{M}/gu, "").trim().toLowerCase();
@@ -96,7 +97,7 @@ export class StudyResults {
     return { summary, scenario_id: selected, rules, tables, scenarioIds, generation: project.generation };
   }
 
-  async get(input: GetStudyInput): Promise<GetStudy> {
+  async get(input: GetStudyInput): Promise<StudyData> {
     if ((input.project_id === undefined) === (input.study_id === undefined)) {
       throw new ToolError("Provide either the project ID or the study ID from launch_study.");
     }
@@ -105,7 +106,7 @@ export class StudyResults {
     if (project === undefined) throw new ToolError("Study not found in Faisabilis for ChatGPT. Use list_studies to find its ID.");
     const result = await this.read(project, input.scenario_id, false, tracked);
     const { summary, scenario_id, rules, tables } = result;
-    const data: GetStudy = { summary, scenario_id };
+    const data: StudyData = { summary, scenario_id };
     for (const section of input.sections ?? []) {
       if (section === "rules") data.rules = rules;
       else if (section !== "files" && section !== "summary") {
