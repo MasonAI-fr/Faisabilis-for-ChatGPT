@@ -23,7 +23,7 @@ export function createEventHandlers(
       const rpc = server.server;
       // The capability is defined by the Events extension and is absent from the SDK's type.
       rpc.registerCapabilities({ events: {} } as ServerCapabilities & { events: Record<string, never> });
-      rpc.setRequestHandler("events/list", { params: z.object({ cursor: z.string().optional() }) }, () => ({
+      rpc.setRequestHandler("events/list", { params: z.object({ cursor: z.string().nullish() }) }, () => ({
         events: eventDefinitions,
       }));
       rpc.setRequestHandler("events/subscribe", params, async (input) => {

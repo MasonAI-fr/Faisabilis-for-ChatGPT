@@ -9,8 +9,13 @@ export const maxWebhookBytes = 256 * 1024;
 const timeoutMs = 10_000;
 const maxChallengeBytes = 4096;
 
+export const callbackErrorReasons = [
+  "invalid_arguments", "invalid_event", "invalid_delivery", "invalid_secret", "invalid_url", "invalid_refresh",
+  "unknown_run", "challenge_failed", "timeout", "dns_failed", "non_public_address", "connection_failed", "payload_too_large",
+] as const;
+
 export class CallbackError extends Error {
-  constructor(readonly reason: string, readonly retryable = false) {
+  constructor(readonly reason: (typeof callbackErrorReasons)[number], readonly retryable = false) {
     super("CallbackEndpointError");
   }
 }

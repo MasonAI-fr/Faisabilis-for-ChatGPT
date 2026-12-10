@@ -12,6 +12,7 @@ import { EngineClient } from "./engine.js";
 import { createEventHandlers } from "./events/index.js";
 import type { WebhookClient } from "./events/webhook.js";
 import { Geography } from "./geography.js";
+import { logMcpRequest } from "./mcp-log.js";
 import { instructions, registerTools } from "./register.js";
 import { Store } from "./store.js";
 import { Studies } from "./studies.js";
@@ -39,14 +40,18 @@ export function createFaisabilisServer(config: Config, options: Options = {}) {
     return server;
   }, { legacy: "stateless", logger: {} });
   const origins = [config.publicUrl.hostname, "chatgpt.com", ...localhostAllowedOrigins()];
+  const mcpLogPath = join(config.dataDir, "server.log");
 
   async function route(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/mcp") {
       const origin = validateOriginHeader(request.headers.get("Origin"), origins);
-      if (!origin.ok) return new Response("Origin is not allowed.", { status: 403 });
-      const response = request.method === "OPTIONS" ? new Response(null, { status: 204 }) : await mcp.fetch(request);
-      if (origin.origin) {
+      const response = await logMcpRequest(mcpLogPath, request, origin.ok, async () => {
+        if (!origin.ok) return new Response("Origin is not allowed.", { status: 403 });
+        if (request.method === "OPTIONS") return new Response(null, { status: 204 });
+        return mcp.fetch(request);
+      });
+      if (origin.ok && origin.origin) {
         response.headers.set("Access-Control-Allow-Origin", origin.origin);
         response.headers.set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
         response.headers.set("Access-Control-Allow-Headers",

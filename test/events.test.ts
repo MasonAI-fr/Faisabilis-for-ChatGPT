@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,9 +20,10 @@ type Rpc<Result> = { result?: Result; error?: { code: number; data?: { reason: s
 type Capabilities = { capabilities: { events: object; tools: object }; resultType?: string };
 type Catalog = { events: Array<{
   name: string;
+  description: string;
   delivery: string[];
-  inputSchema: { properties: { run_id: { type: string } } };
-  payloadSchema: { required: string[] };
+  inputSchema: { type: string; additionalProperties: boolean; properties: { run_id: { type: string } } };
+  payloadSchema: { type: string; additionalProperties: boolean; required: string[] };
 }> };
 type Subscription = { id: string; cursor: null; truncated: boolean; refreshBefore: string };
 type Posted = { bytes: Buffer; headers: Record<string, string>; path: string };
@@ -116,7 +117,9 @@ async function harness(t: TestContext, enableReplay = true) {
     const quoteId = randomUUID();
     server.store.saveQuote({ quote_id: quoteId, draft, plot, status: "studyable", credits: 5, created_at: now() });
     const attempt = server.store.startAttempt(now(), quoteId, 5);
-    const admitted = server.store.admit(undefined, run.run_uuid, run.run_uuid, quoteId, localDay(now()), 10);
+    const day = localDay(now());
+    server.store.admit(undefined, run.run_uuid, run.run_uuid, quoteId, day, 10);
+    const admitted = server.store.reusableStudy(run.run_uuid, day, quoteId);
     assert.ok(admitted);
     server.store.saveLaunch(admitted, run, 5, null, attempt, false);
     return run.run_uuid;
@@ -147,7 +150,8 @@ async function harness(t: TestContext, enableReplay = true) {
   return {
     rpc, params, seedRun, read, replay, received, now, fake: fake.state, secret, eventStatuses,
     advance: (ms: number) => { time += ms; },
-    fetch: (pathname: string) => fetch(`${origin}${pathname}`),
+    fetch: (pathname: string, init?: RequestInit) => fetch(`${origin}${pathname}`, init),
+    log: () => readFile(join(path, "server.log"), "utf8"),
     restart: async () => {
       await close(server.http);
       server.store.close();
@@ -177,16 +181,71 @@ test("both MCP protocol eras advertise events and list the two webhook schemas o
   assert.equal(modern.result?.resultType, "complete");
   const expected = ["study.completed", "study.failed"];
   for (const useModern of [false, true]) {
-    const { result } = await h.rpc<Catalog>("events/list", {}, useModern);
-    assert.ok(result);
-    assert.deepEqual(result.events.map(({ name }) => name), expected);
-    for (const event of result.events) {
-      assert.deepEqual(event.delivery, ["webhook"]);
-      assert.equal(event.inputSchema.properties.run_id.type, "string");
-      assert.ok(event.payloadSchema.required.includes("run_id"));
+    for (const params of [{}, { cursor: null }]) {
+      const { result } = await h.rpc<Catalog>("events/list", params, useModern);
+      assert.ok(result);
+      assert.deepEqual(result.events.map(({ name }) => name), expected);
+      for (const event of result.events) {
+        assert.deepEqual(Object.keys(event), ["name", "description", "delivery", "inputSchema", "payloadSchema"]);
+        assert.ok(event.description);
+        assert.deepEqual(event.delivery, ["webhook"]);
+        for (const schema of [event.inputSchema, event.payloadSchema]) {
+          assert.equal(schema.type, "object");
+          assert.equal(schema.additionalProperties, false);
+          assert.equal(Object.hasOwn(schema, "$schema"), false);
+        }
+        assert.equal(event.inputSchema.properties.run_id.type, "string");
+        assert.ok(event.payloadSchema.required.includes("run_id"));
+      }
     }
   }
   assert.deepEqual(await h.replay("absent"), { code: 404 });
+});
+
+test("the local MCP log records each method and event outcome without request data", async (t) => {
+  const h = await harness(t);
+  const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+  const batch = await h.fetch("/mcp", {
+    method: "POST", headers, body: JSON.stringify([
+      { jsonrpc: "2.0", id: "sensitive-request-id", method: "tools/list" },
+      { jsonrpc: "2.0", id: 2, method: "events/list", params: { cursor: null } },
+    ]),
+  });
+  assert.equal(batch.status, 200);
+  await batch.text();
+
+  const valid = h.params();
+  await h.rpc("events/subscribe", { ...valid, delivery: { ...valid.delivery, secret: "bad-format" } });
+  await h.rpc("events/subscribe", valid, true);
+  const { secret: _secret, ...destination } = valid.delivery;
+  await h.rpc("events/unsubscribe", { ...valid, delivery: destination });
+  await h.rpc("events/list", { cursor: true }, true);
+  await h.rpc(`events/${h.secret}`);
+  const denied = await h.fetch("/mcp", {
+    method: "POST", headers: { ...headers, Origin: "https://other.example.test", "MCP-Method": "events/subscribe" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/subscribe", params: valid }),
+  });
+  assert.equal(denied.status, 403);
+
+  const log = await h.log();
+  for (const data of [h.secret, "bad-format", publicCallback, "sensitive-request-id", "study.completed"]) {
+    assert.equal(log.includes(data), false);
+  }
+  const entries = log.trim().split("\n").map((line) => {
+    const { timestamp, ...entry } = JSON.parse(line);
+    assert.ok(Number.isFinite(Date.parse(timestamp)));
+    return entry;
+  });
+  assert.deepEqual(entries, [
+    { method: "tools/list", http_status: 200 },
+    { method: "events/list", http_status: 200, outcome: "ok" },
+    { method: "events/subscribe", http_status: 200, outcome: "rpc_error", rpc_code: -32015, reason: "invalid_secret" },
+    { method: "events/subscribe", http_status: 200, outcome: "ok" },
+    { method: "events/unsubscribe", http_status: 200, outcome: "ok" },
+    { method: "events/list", http_status: 200, outcome: "rpc_error", rpc_code: -32602 },
+    { method: "events/unknown", http_status: 200, outcome: "rpc_error", rpc_code: -32601 },
+    { method: "events/subscribe", http_status: 403, outcome: "http_error" },
+  ]);
 });
 
 test("a valid public callback and a signed challenge are required before storing a subscription", async (t) => {

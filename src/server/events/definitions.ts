@@ -38,12 +38,17 @@ const failedPayload = commonPayload.extend({
 export type CompletedPayload = z.infer<typeof completedPayload>;
 export type FailedPayload = z.infer<typeof failedPayload>;
 
-const inputSchema = z.toJSONSchema(eventArguments, { target: "draft-07" });
+function eventSchema(schema: z.ZodType) {
+  const { $schema, ...definition } = z.toJSONSchema(schema, { target: "draft-07" });
+  return definition;
+}
+
+const inputSchema = eventSchema(eventArguments);
 export const eventDefinitions = [
   { name: "study.completed", description: "A Faisabilis study finished.", payload: completedPayload },
   { name: "study.failed", description: "A Faisabilis study failed or was cancelled.", payload: failedPayload },
 ].map(({ name, description, payload }) => ({
-  name, description, delivery: ["webhook"], inputSchema, payloadSchema: z.toJSONSchema(payload, { target: "draft-07" }),
+  name, description, delivery: ["webhook"], inputSchema, payloadSchema: eventSchema(payload),
 }));
 
 export function subscriptionId(principal: string, url: string, name: StudyEventName, args: EventArguments): string {
