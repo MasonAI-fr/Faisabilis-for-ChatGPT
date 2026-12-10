@@ -1,7 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { createSettings } from "@openai/mcp-extensions/server";
 import { z } from "zod";
-import { maxDailyStudyLimit } from "./config.js";
 import type { Studies } from "./studies.js";
 
 export function registerStudySettings(server: McpServer, studies: Studies): void {
@@ -22,19 +21,22 @@ export function registerStudySettings(server: McpServer, studies: Studies): void
     }, handler);
   }) as McpServer["registerTool"];
 
-  const read = () => ({ dailyStudyLimit: studies.dailyStudyLimit() });
+  const read = () => ({ dailyStudyLimit: studies.dailyStudyLimit()?.toString() ?? "" });
   createSettings({ server: server.server, registerTool }).register({
     fields: {
       dailyStudyLimit: {
-        schema: z.int().min(0).max(maxDailyStudyLimit),
+        schema: z.string().trim().regex(/^\d*$/, "Enter a nonnegative whole number or leave it blank.")
+          .refine((value) => Number.isSafeInteger(Number(value)), "Enter a smaller whole number."),
         title: "Daily study limit",
-        description: "Maximum new paid studies per day. Set to zero to pause new launches.",
+        description: "Maximum new paid studies per day, including launches from your dot. Leave blank for no limit. Enter 0 to pause new launches.",
       },
     },
     layout: [{ kind: "group", title: "Studies", items: [{ kind: "property", property: "dailyStudyLimit" }] }],
     read,
     update: ({ dailyStudyLimit }) => {
-      if (dailyStudyLimit !== undefined) studies.setDailyStudyLimit(dailyStudyLimit);
+      if (dailyStudyLimit !== undefined) {
+        studies.setDailyStudyLimit(dailyStudyLimit === "" ? undefined : Number(dailyStudyLimit));
+      }
       return read();
     },
   });

@@ -118,7 +118,7 @@ async function harness(t: TestContext, enableReplay = true) {
     server.store.saveQuote({ quote_id: quoteId, draft, plot, status: "studyable", credits: 5, created_at: now() });
     const attempt = server.store.startAttempt(now(), quoteId, 5);
     const day = localDay(now());
-    server.store.admit(undefined, run.run_uuid, run.run_uuid, quoteId, day, 10);
+    server.store.admit(undefined, run.run_uuid, run.run_uuid, quoteId, day);
     const admitted = server.store.reusableStudy(run.run_uuid, day, quoteId);
     assert.ok(admitted);
     server.store.saveLaunch(admitted, run, 5, null, attempt, false);

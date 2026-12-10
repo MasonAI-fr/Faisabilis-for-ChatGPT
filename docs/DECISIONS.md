@@ -16,6 +16,6 @@
 
 # Phase 4 decisions
 
-- The demo shares one SQLite limit across chats and dots connected to this server. `DAILY_STUDY_LIMIT` supplies the initial value, and the settings page writes the current limit. The two settings tools are app-only. [OpenAI structured settings](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
+- The demo shares an optional SQLite limit across chats and dots connected to this server. The two settings tools are app-only. Native settings require a value for every field, so the limit uses a numeric text field. A blank value clears the limit and zero pauses new launches. [OpenAI structured settings](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#structured-settings)
 - An explicit monitoring request allows the site hunt to subscribe to both study events. A launch-only request ends after confirmation. [OpenAI MCP Events](https://developers.openai.com/plugins/build/mcp-events)
 - `pnpm package` builds the portable draft ZIP and a local ChatGPT desktop package under `dist/faisabilis-work`. The local package links the registered connection through its `.app.json`. [OpenAI local plugin packaging](https://developers.openai.com/plugins/build/plugins#create-and-test-a-plugin-locally-with-an-mcp-server)

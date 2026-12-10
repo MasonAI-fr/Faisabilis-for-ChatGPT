@@ -10,7 +10,8 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import { createFakeEngine } from "../scripts/fake-engine.js";
 import { smokeEngine } from "../scripts/smoke-engine.js";
 import {
-  cancelStudyOutput, checkPlotOutput, launchStudyOutput, listStudiesOutput, studyStatusOutput,
+  cancelStudyOutput, checkPlotOutput, creditsOutput, launchStudyOutput, listStudiesOutput, studyStatusOutput,
+  type CheckPlotInput,
 } from "../src/shared/contracts.js";
 import { readConfig } from "../src/server/config.js";
 import { dataCenterDraft, EngineClient, EngineError } from "../src/server/engine.js";
@@ -72,14 +73,30 @@ function close(server: Server): Promise<void> {
   });
 }
 
-async function harness(t: TestContext, { limit = 3, startAt = new Date(2026, 0, 15, 10).getTime() } = {}) {
+async function harness(
+  t: TestContext,
+  { legacyLimit, startAt = new Date(2026, 0, 15, 10).getTime() }: { legacyLimit?: number; startAt?: number } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), "faisabilis-core-"));
+  if (legacyLimit !== undefined) {
+    const db = new DatabaseSync(join(dir, "plugin.db"));
+    try {
+      db.exec(`
+        CREATE TABLE settings (
+          key TEXT PRIMARY KEY CHECK (key = 'dailyStudyLimit'),
+          value INTEGER NOT NULL CHECK (value BETWEEN 0 AND 10)
+        ) STRICT
+      `);
+      db.prepare("INSERT INTO settings VALUES ('dailyStudyLimit', ?)").run(legacyLimit);
+    } finally {
+      db.close();
+    }
+  }
   let now = startAt;
   const fake = createFakeEngine(() => now);
   const engineUrl = await listen(fake.http);
   const config = readConfig({
     DATA_DIR: dir, ENGINE_URL: engineUrl.origin, PUBLIC_URL: "https://preview.example.test/mcp",
-    DAILY_STUDY_LIMIT: String(limit),
   });
   const engine = new EngineClient(config.engineUrl, 500);
   const options = { engine, geography: new Geography(publicServices), now: () => now };
@@ -110,10 +127,16 @@ async function harness(t: TestContext, { limit = 3, startAt = new Date(2026, 0, 
   const call = async (name: string, args = {}): Promise<CallToolResult> => await rpc("tools/call", { name, arguments: args }) as CallToolResult;
   return {
     call, rpc, fetch: (path: string, opts?: RequestInit) => fetch(new URL(path, base), opts),
+    setLimit: (dailyStudyLimit: string) => call("settings.update", { set: { dailyStudyLimit } }),
+    readLimit: async () => {
+      const { structuredContent } = await call("settings.read");
+      assert.ok(structuredContent && typeof structuredContent === "object" && "values" in structuredContent);
+      return structuredContent.values;
+    },
     fake: fake.state,
     engine,
     tick: (ms: number) => { now += ms; },
-    check: async (input = reference) => checkPlotOutput.parse((await call("check_plot", input)).structuredContent),
+    check: async (input: CheckPlotInput = reference) => checkPlotOutput.parse((await call("check_plot", input)).structuredContent),
     attempts: () => {
       const db = new DatabaseSync(join(dir, "plugin.db"), { readOnly: true });
       try {
@@ -186,7 +209,7 @@ test("MCP exposes the registered tools and sends workflow instructions on initia
       annotations?: Record<string, boolean>; _meta?: { ui?: { resourceUri?: string; visibility?: string[] } } }>;
   };
   assert.deepEqual(tools.map(({ name }) => name), [
-    "check_plot", "launch_study", "study_status", "cancel_study", "list_studies",
+    "check_plot", "launch_study", "study_status", "cancel_study", "list_studies", "credits",
     "settings.read", "settings.update", "get_study", "show_study", "panel_study", "panel_source_page",
   ]);
   for (const tool of tools) {
@@ -198,6 +221,7 @@ test("MCP exposes the registered tools and sends workflow instructions on initia
   }
   assert.equal(tools[0]?.annotations?.openWorldHint, true);
   assert.equal(tools[0]?.annotations?.readOnlyHint, true);
+  assert.equal(tools.find(({ name }) => name === "credits")?.annotations?.readOnlyHint, true);
   const uri = tools[0]?._meta?.ui?.resourceUri;
   assert.ok(uri);
   const { contents } = await h.rpc("resources/read", { uri }) as {
@@ -275,6 +299,83 @@ test("a non-studyable check is a normal result with a meaningful explanation", a
   assert.equal(h.fake.prepareCalls, 0);
 });
 
+test("credits and check_plot report the engine balance and distinguish insufficient and unlimited credits", async (t) => {
+  const h = await harness(t);
+  h.fake.billing.available_credits = 2;
+  h.fake.billing.reserved_credits = 7;
+  const balance = { available_credits: 2, reserved_credits: 7 };
+  const credits = await h.call("credits");
+  assert.deepEqual(credits.structuredContent, balance);
+  assert.deepEqual(creditsOutput.parse(credits.structuredContent), balance);
+
+  const preview = await h.call("check_plot", reference);
+  const data = checkPlotOutput.parse(preview.structuredContent);
+  assert.deepEqual(data.balance, balance);
+  assert.equal(data.study.credits_required, 5);
+  const text = preview.content?.[0];
+  assert.ok(text?.type === "text");
+  assert.match(text.text, /costs 5 credits.*2 credits available and 7 credits reserved/);
+  assert.match(text.text, /balance does not cover a new study/);
+
+  h.fake.billing.unlimited_credits = true;
+  const unlimited = { ...balance, unlimited_credits: true };
+  assert.deepEqual((await h.call("credits")).structuredContent, unlimited);
+  const unlimitedPreview = await h.call("check_plot", reference);
+  assert.deepEqual(checkPlotOutput.parse(unlimitedPreview.structuredContent).balance, unlimited);
+  const unlimitedText = unlimitedPreview.content?.[0];
+  assert.ok(unlimitedText?.type === "text");
+  assert.match(unlimitedText.text, /Unlimited credits available/);
+  assert.doesNotMatch(unlimitedText.text, /balance does not cover/);
+
+  h.fake.billingUnavailable = true;
+  const withoutBalance = await h.call("check_plot", reference);
+  const withoutBalanceData = checkPlotOutput.parse(withoutBalance.structuredContent);
+  assert.equal(withoutBalanceData.balance, undefined);
+  assert.equal(withoutBalanceData.study.credits_required, 5);
+  assert.equal(h.fake.prepareCalls, 0);
+});
+
+test("a preparation refused for insufficient credits reports the balance and records the attempt", async (t) => {
+  const h = await harness(t);
+  const quote = await h.check();
+  h.fake.billing.available_credits = 1;
+  h.fake.billing.reserved_credits = 4;
+  const refusal = await h.call("launch_study", { quote_id: quote.quote_id, approved_credits: quote.study.credits_required });
+  expectError(refusal, /Insufficient Faisabilis credits.*1 credit available and 4 credits reserved/);
+  assert.ok(refusal.structuredContent && typeof refusal.structuredContent === "object" && "balance" in refusal.structuredContent);
+  assert.deepEqual(refusal.structuredContent.balance, { available_credits: 1, reserved_credits: 4 });
+  assert.equal(h.fake.preparations.size, 0);
+  assert.equal(h.fake.runCalls, 0);
+  assert.deepEqual(h.attempts(), ["refused_credits"]);
+});
+
+test("a run credit refusal uses the balance in the error if the summary is unavailable and permits a retry", async (t) => {
+  const h = await harness(t);
+  const quote = await h.check();
+  const launch = h.engine.launch.bind(h.engine);
+  h.engine.launch = (...args) => {
+    h.fake.billing.available_credits = 0;
+    h.fake.billingUnavailable = true;
+    return launch(...args);
+  };
+  const args = { quote_id: quote.quote_id, approved_credits: quote.study.credits_required };
+  const refusal = await h.call("launch_study", args);
+  expectError(refusal, /Insufficient Faisabilis credits.*0 credits available/);
+  assert.ok(refusal.structuredContent && typeof refusal.structuredContent === "object" && "available_credits" in refusal.structuredContent);
+  assert.equal(refusal.structuredContent.available_credits, 0);
+  assert.equal(h.fake.runs.size, 0);
+  assert.deepEqual(h.attempts(), ["refused_credits"]);
+
+  h.engine.launch = launch;
+  h.fake.billing.available_credits = 10;
+  h.fake.billingUnavailable = false;
+  const result = launchStudyOutput.parse((await h.call("launch_study", args)).structuredContent);
+  assert.equal(result.attempts_recorded, 2);
+  assert.equal(h.fake.runs.size, 1);
+  assert.equal(h.fake.prepareCalls, 1);
+  assert.deepEqual(h.attempts(), ["refused_credits", "launched"]);
+});
+
 test("three concurrent approved calls and a fresh equivalent quote share exactly one paid run", async (t) => {
   const h = await harness(t);
   const quote = await h.check();
@@ -301,6 +402,7 @@ test("three concurrent approved calls and a fresh equivalent quote share exactly
   assert.equal(replay.attempts_recorded, 4);
   assert.equal(replay.study.run_id, launches[0]?.study.run_id);
   assert.equal(h.fake.runs.size, 1);
+  assert.equal(h.fake.billing.available_credits, 95);
 });
 
 test("a paid launch returns one confirmation with the price, cancellation deadline and expected duration", async (t) => {
@@ -320,7 +422,8 @@ test("a paid launch returns one confirmation with the price, cancellation deadli
 });
 
 test("a lost launch response recovers the same run from SQLite after a restart", async (t) => {
-  const h = await harness(t, { limit: 1 });
+  const h = await harness(t);
+  assert.equal((await h.setLimit("1")).isError, undefined);
   const quote = await h.check();
   const args = { quote_id: quote.quote_id, approved_credits: quote.study.credits_required };
   h.fake.timeoutAfterRun = true;
@@ -379,7 +482,8 @@ test("a changed parcel releases the preparation before any run", async (t) => {
 });
 
 test("the daily limit blocks a different study and permits replay of the approved run", async (t) => {
-  const h = await harness(t, { limit: 1 });
+  const h = await harness(t);
+  assert.equal((await h.setLimit("1")).isError, undefined);
   const quote = await h.check();
   const other = await h.check({ ...reference, number: "8" });
   const first = await h.call("launch_study", { quote_id: quote.quote_id, approved_credits: 5 });
@@ -392,19 +496,18 @@ test("the daily limit blocks a different study and permits replay of the approve
 });
 
 test("changing the native daily limit from two to three admits a previously refused third study", async (t) => {
-  const h = await harness(t, { limit: 4 });
+  const h = await harness(t);
   const initial = (await h.call("settings.read")).structuredContent as {
-    values: { dailyStudyLimit: number }; schema: { properties: Record<string, object> };
+    values: { dailyStudyLimit: string }; schema: { properties: Record<string, object> };
   };
-  assert.equal(initial.values.dailyStudyLimit, 4);
+  assert.equal(initial.values.dailyStudyLimit, "");
   assert.deepEqual(initial.schema.properties.dailyStudyLimit, {
-    type: "integer", minimum: 0, maximum: 10, title: "Daily study limit",
-    description: "Maximum new paid studies per day. Set to zero to pause new launches.",
+    type: "string", pattern: "^\\d*$", title: "Daily study limit",
+    description: "Maximum new paid studies per day, including launches from your dot. Leave blank for no limit. Enter 0 to pause new launches.",
   });
-  const setLimit = (dailyStudyLimit: number) => h.call("settings.update", { set: { dailyStudyLimit } });
-  assert.deepEqual((await setLimit(2)).structuredContent, { values: { dailyStudyLimit: 2 } });
-  assert.equal((await setLimit(11)).isError, true);
-  assert.equal((await setLimit(2.5)).isError, true);
+  assert.equal((await h.setLimit("2.5")).isError, true);
+  assert.equal((await h.setLimit("-1")).isError, true);
+  assert.deepEqual((await h.setLimit("2")).structuredContent, { values: { dailyStudyLimit: "2" } });
 
   const args = await Promise.all(["7", "8", "9"].map(async (number) => {
     const quote = await h.check({ ...reference, number });
@@ -419,15 +522,38 @@ test("changing the native daily limit from two to three admits a previously refu
   assert.deepEqual(h.attempts(), ["launched", "launched", "refused_limit"]);
   assert.equal(h.fake.prepareCalls, 2);
 
-  assert.deepEqual((await setLimit(3)).structuredContent, { values: { dailyStudyLimit: 3 } });
+  assert.deepEqual((await h.setLimit("3")).structuredContent, { values: { dailyStudyLimit: "3" } });
   const c = launchStudyOutput.parse((await h.call("launch_study", third)).structuredContent);
   assert.equal(c.replayed, false);
   assert.equal(c.attempts_recorded, 2);
   assert.equal(h.fake.runs.size, 3);
   assert.deepEqual(h.attempts(), ["launched", "launched", "refused_limit", "launched"]);
   await h.restart();
-  const restored = (await h.call("settings.read")).structuredContent as { values: { dailyStudyLimit: number } };
-  assert.equal(restored.values.dailyStudyLimit, 3);
+  assert.deepEqual(await h.readLimit(), { dailyStudyLimit: "3" });
+  const quote = await h.check({ ...reference, target_it_mw: 10 });
+  const fourth = { quote_id: quote.quote_id, approved_credits: quote.study.credits_required };
+  expectError(await h.call("launch_study", fourth), /daily limit is 3 studies/);
+  assert.deepEqual((await h.setLimit("")).structuredContent, { values: { dailyStudyLimit: "" } });
+  await h.restart();
+  assert.equal((await h.call("launch_study", fourth)).isError, undefined);
+  assert.equal(h.fake.runs.size, 4);
+});
+
+test("new installations have no cap and legacy settings support values above ten after migration", async (t) => {
+  const h = await harness(t);
+  for (const target_it_mw of [5, 10, 15, 20]) {
+    const quote = await h.check({ ...reference, target_it_mw });
+    const result = await h.call("launch_study", { quote_id: quote.quote_id, approved_credits: quote.study.credits_required });
+    assert.equal(result.isError, undefined);
+  }
+  assert.deepEqual(h.attempts(), ["launched", "launched", "launched", "launched"]);
+  assert.equal(h.fake.billing.available_credits, 80);
+
+  const migrated = await harness(t, { legacyLimit: 7 });
+  assert.deepEqual(await migrated.readLimit(), { dailyStudyLimit: "7" });
+  assert.deepEqual((await migrated.setLimit("25")).structuredContent, { values: { dailyStudyLimit: "25" } });
+  await migrated.restart();
+  assert.deepEqual(await migrated.readLimit(), { dailyStudyLimit: "25" });
 });
 
 test("lowering the daily limit during preparation releases the hold before launch", async (t) => {
@@ -448,8 +574,8 @@ test("lowering the daily limit during preparation releases the hold before launc
   const launch = h.call("launch_study", { quote_id: quote.quote_id, approved_credits: quote.study.credits_required });
   try {
     await Promise.race([ready, launch.then(() => { throw new Error("Launch completed before preparation was paused."); })]);
-    const paused = await h.call("settings.update", { set: { dailyStudyLimit: 0 } });
-    assert.deepEqual(paused.structuredContent, { values: { dailyStudyLimit: 0 } });
+    const paused = await h.setLimit("0");
+    assert.deepEqual(paused.structuredContent, { values: { dailyStudyLimit: "0" } });
   } finally {
     continueLaunch();
   }
@@ -475,6 +601,7 @@ test("check_plot reports today's matching study and its refreshed status", async
   const text = reply.content?.[0];
   assert.ok(text?.type === "text");
   assert.match(text.text, /already launched today.*status is running/);
+  assert.match(text.text, /Launching again returns the same study at no extra charge/);
   const newProgramme = await h.call("check_plot", { cadastral_id: parcelId, target_it_mw: 6 });
   assert.equal(checkPlotOutput.parse(newProgramme.structuredContent).already_studied, null);
   h.tick(24 * 60 * 60_000);

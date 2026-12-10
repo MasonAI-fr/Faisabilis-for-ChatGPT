@@ -57,6 +57,12 @@ export const studySchema = z.object({
 
 export const permissionNote = "Whether a data center is allowed on this plot is not known at this stage. The zone label is a hint, not the rule. The study reads the regulation and answers with the page.";
 
+export const creditsOutput = z.object({
+  available_credits: z.number(),
+  reserved_credits: z.number(),
+  unlimited_credits: z.literal(true).optional(),
+});
+
 export const checkPlotOutput = z.object({
   quote_id: identifier,
   plot: plotSchema,
@@ -65,6 +71,7 @@ export const checkPlotOutput = z.object({
     credits_required: z.int().nonnegative().optional(),
     duration_note: z.literal("about one hour"),
   }),
+  balance: creditsOutput.optional(),
   already_studied: studySchema.nullable(),
   permission_note: z.literal(permissionNote),
 });
@@ -108,6 +115,7 @@ export const listStudiesOutput = z.object({
 });
 
 export type CheckPlotInput = z.infer<typeof checkPlotInput>;
+export type CreditBalance = z.infer<typeof creditsOutput>;
 export type LaunchStudyInput = z.infer<typeof launchStudyInput>;
 export type StudyLookup = z.infer<typeof studyLookupInput>;
 export type Plot = z.infer<typeof plotSchema>;

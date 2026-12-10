@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  permissionNote, type CheckPlot, type CheckPlotInput, type LaunchStudy, type LaunchStudyInput,
+  permissionNote, type CheckPlot, type CheckPlotInput, type CreditBalance, type LaunchStudy, type LaunchStudyInput,
   type ListStudies, type Plot, type PlotCheckStatus, type Study, type StudyLookup, type StudyStatus,
 } from "../shared/contracts.js";
 import type { StudyListRun } from "../shared/study-results.js";
@@ -61,6 +61,17 @@ function dailyLimitRefusal(limit: number, releaseNote = ""): LaunchRefusal {
   );
 }
 
+function creditAmount(amount: number): string {
+  return `${amount} ${amount === 1 ? "credit" : "credits"}`;
+}
+
+function creditBalanceText(balance: CreditBalance): string {
+  const reserved = `${creditAmount(balance.reserved_credits)} reserved.`;
+  return balance.unlimited_credits
+    ? `Unlimited credits available. ${reserved}`
+    : `${creditAmount(balance.available_credits)} available and ${reserved}`;
+}
+
 function digest(value: object): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
@@ -102,12 +113,17 @@ export class Studies {
     private readonly now = Date.now,
   ) {}
 
-  dailyStudyLimit(): number {
-    return this.store.dailyStudyLimit(this.config.dailyStudyLimit);
+  dailyStudyLimit(): number | undefined {
+    return this.store.dailyStudyLimit();
   }
 
-  setDailyStudyLimit(limit: number): void {
+  setDailyStudyLimit(limit: number | undefined): void {
     this.store.setDailyStudyLimit(limit);
+  }
+
+  async credits(): Promise<{ data: CreditBalance; text: string }> {
+    const data = await this.engine.credits();
+    return { data, text: creditBalanceText(data) };
   }
 
   async checkPlot(input: CheckPlotInput): Promise<{ data: CheckPlot; text: string; image?: Buffer }> {
@@ -117,11 +133,12 @@ export class Studies {
     const cadastral_ids = [parcel.id];
     const scopeKey = digest(scope(cadastral_ids, draft));
     const previous = this.store.launchedToday(scopeKey, localDay(this.now()));
-    const [priced, zone, image, liveRun] = await Promise.all([
+    const [priced, zone, image, liveRun, balance] = await Promise.all([
       this.engine.plotCheck(draft),
       this.engine.zone(parcel.lon, parcel.lat).catch(() => undefined),
       this.geography.aerial(parcel.bbox),
       previous && this.engine.run(previous.run_id).catch(() => undefined),
+      this.engine.credits().catch(() => undefined),
     ]);
     if (liveRun) this.store.refreshRun(liveRun);
     if (priced.status === "studyable" && !sameParcels(cadastral_ids, priced.parcel_ids)) {
@@ -156,14 +173,18 @@ export class Studies {
     const data: CheckPlot = {
       quote_id, plot,
       study: { status: priced.status, credits_required: credits ?? undefined, duration_note: "about one hour" },
+      balance,
       already_studied,
       permission_note: permissionNote,
     };
+    const insufficient = credits !== null && balance && !balance.unlimited_credits && balance.available_credits < credits;
     const text = [
       `${parcel.commune} · ${section} ${number}${parcel.area !== undefined ? ` · ${parcel.area} m²` : ""}${plot.zone ? ` · zone ${plot.zone.label}` : ""}.`,
-      credits === null ? checkStatusText[priced.status] : `A study costs ${credits} credits and takes about one hour.`,
+      credits === null ? checkStatusText[priced.status] : `A new study costs ${creditAmount(credits)} and takes about one hour.`,
+      balance ? creditBalanceText(balance) : "The Faisabilis credit balance is temporarily unavailable.",
+      ...(insufficient ? ["The available balance does not cover a new study for this plot."] : []),
       ...(already_studied
-        ? [`A study for this plot and programme was already launched today. Its status is ${already_studied.status.replaceAll("_", " ")}.`]
+        ? [`A study for this plot and programme was already launched today. Its status is ${already_studied.status.replaceAll("_", " ")}. Launching again returns the same study at no extra charge.`]
         : []),
       plot.aerial_url ? `[IGN aerial photo](${plot.aerial_url})` : "The aerial photo is currently unavailable.",
       permissionNote,
@@ -183,8 +204,23 @@ export class Studies {
     try {
       return await launch;
     } catch (error) {
+      if (error instanceof EngineError && error.status === 429 && error.reason === "insufficient_credits") {
+        this.store.finishAttempt(attemptId, "refused_credits");
+        const message = "Insufficient Faisabilis credits to launch this study.";
+        const balance = await this.engine.credits().catch(() => undefined);
+        if (balance) throw new ToolError(`${message} ${creditBalanceText(balance)}`, { balance });
+        if (error.creditsAvailable !== undefined) {
+          throw new ToolError(`${message} ${creditAmount(error.creditsAvailable)} available.`, {
+            available_credits: error.creditsAvailable,
+          });
+        }
+        throw new ToolError(`${message} The current balance is unavailable.`);
+      }
       this.store.finishAttempt(attemptId, error instanceof LaunchRefusal ? error.outcome : "retryable");
       if (error instanceof EngineError) {
+        if (error.status === 429 && error.reason === "organization_quota_exceeded") {
+          throw new ToolError("The Faisabilis workspace has reached its spending limit.");
+        }
         if (error.status === 429) {
           throw new ToolError("The Faisabilis engine could not reserve the credits. Check the credit balance and retry this approved quote.");
         }
@@ -232,7 +268,7 @@ export class Studies {
       }
     }
 
-    const admission = this.store.admit(existing, studyKey, scopeKey, quote.quote_id, day, this.config.dailyStudyLimit);
+    const admission = this.store.admit(existing, studyKey, scopeKey, quote.quote_id, day);
     if ("limit" in admission) throw dailyLimitRefusal(admission.limit);
     let { study } = admission;
     if (existing && !preparation) preparation = await this.engine.preparationByRequest(requestId(study));
@@ -295,7 +331,7 @@ export class Studies {
     if (replayed) {
       this.store.markPending(study.study_key, credits);
     } else {
-      const limit = this.store.reserveRun(study.study_key, credits, localDay(this.now()), this.config.dailyStudyLimit);
+      const limit = this.store.reserveRun(study.study_key, credits, localDay(this.now()));
       if (limit !== undefined) {
         throw dailyLimitRefusal(limit, await this.releasePreparation(study, preparation));
       }

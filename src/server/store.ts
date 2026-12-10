@@ -5,7 +5,6 @@ import { DatabaseSync } from "node:sqlite";
 import type { Plot, PlotCheckStatus, RunStatus, Study } from "../shared/contracts.js";
 import type { Draft, Run } from "./engine.js";
 import type { StudyEventName } from "./events/definitions.js";
-import { maxDailyStudyLimit } from "./config.js";
 
 export type Quote = {
   quote_id: string;
@@ -48,8 +47,8 @@ export type StoredEvent = {
 
 type DeliveryAttempt = { event_id: string; subscription_id: string; attempt: number };
 
-export type ClaimedDelivery = DeliveryAttempt & Pick<EventSubscription, "url" | "secret"> & {
-  body: Uint8Array;
+export type ClaimedDelivery = DeliveryAttempt & Pick<EventSubscription, "url" | "secret">
+  & Pick<StoredEvent, "name" | "run_id" | "body"> & {
   previous_secret: string | null;
   rotation_until: number | null;
 };
@@ -61,7 +60,7 @@ const secretRotationMs = 5 * 60_000;
 
 export type AttemptOutcome =
   | "refused_input" | "refused_quote" | "refused_price" | "refused_limit" | "refused_changed"
-  | "refused_unavailable" | "retryable" | "launched" | "returned_existing";
+  | "refused_credits" | "refused_unavailable" | "retryable" | "launched" | "returned_existing";
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 
@@ -126,11 +125,6 @@ export class Store {
         outcome TEXT NOT NULL DEFAULT 'received'
       ) STRICT;
 
-      CREATE TABLE IF NOT EXISTS settings (
-        key TEXT PRIMARY KEY CHECK (key = 'dailyStudyLimit'),
-        value INTEGER NOT NULL CHECK (value BETWEEN 0 AND ${maxDailyStudyLimit})
-      ) STRICT;
-
       CREATE INDEX IF NOT EXISTS studies_scope ON studies(scope_key, day);
       CREATE INDEX IF NOT EXISTS study_attempts ON launch_attempts(study_key);
 
@@ -178,6 +172,28 @@ export class Store {
 
       CREATE INDEX IF NOT EXISTS event_queue_ready ON event_queue(state, ready_at);
     `);
+    this.migrateSettings();
+  }
+
+  private migrateSettings(): void {
+    this.transaction(() => {
+      if (this.db.prepare("PRAGMA user_version").get()?.user_version !== 0) return;
+      const existing = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'settings'").get();
+      if (existing) this.db.exec("ALTER TABLE settings RENAME TO previous_settings");
+      this.db.exec(`
+        CREATE TABLE settings (
+          key TEXT PRIMARY KEY CHECK (key = 'dailyStudyLimit'),
+          value INTEGER NOT NULL CHECK (value >= 0)
+        ) STRICT
+      `);
+      if (existing) {
+        this.db.exec(`
+          INSERT INTO settings (key, value) SELECT key, value FROM previous_settings;
+          DROP TABLE previous_settings;
+        `);
+      }
+      this.db.exec("PRAGMA user_version = 1");
+    });
   }
 
   private transaction<T>(work: () => T): T {
@@ -307,7 +323,7 @@ export class Store {
       for (const attempt of expired) this.settleDelivery(attempt, now, null, true, true);
 
       const jobs = this.db.prepare(`
-        SELECT q.event_id, q.subscription_id, q.attempts + 1 AS attempt, e.body,
+        SELECT q.event_id, q.subscription_id, q.attempts + 1 AS attempt, e.name, e.run_id, e.body,
           s.url, s.secret, s.previous_secret, s.rotation_until
         FROM event_queue q JOIN subscriptions s ON s.id = q.subscription_id JOIN events e USING (event_id)
         WHERE q.state = 'queued' AND q.ready_at <= ? AND s.active = 1 AND s.expires_at > ?
@@ -381,20 +397,25 @@ export class Store {
     return Number(row?.count);
   }
 
-  dailyStudyLimit(defaultLimit: number): number {
+  dailyStudyLimit(): number | undefined {
     const setting = this.db.prepare("SELECT value FROM settings WHERE key = 'dailyStudyLimit'").get();
-    return Number(setting?.value ?? defaultLimit);
+    return setting ? Number(setting.value) : undefined;
   }
 
-  setDailyStudyLimit(limit: number): void {
+  setDailyStudyLimit(limit: number | undefined): void {
+    if (limit === undefined) {
+      this.db.prepare("DELETE FROM settings WHERE key = 'dailyStudyLimit'").run();
+      return;
+    }
     this.db.prepare(`
       INSERT INTO settings (key, value) VALUES ('dailyStudyLimit', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(limit);
   }
 
-  private reachedDailyLimit(studyKey: string, day: string, defaultLimit: number): number | undefined {
-    const limit = this.dailyStudyLimit(defaultLimit);
+  private reachedDailyLimit(studyKey: string, day: string): number | undefined {
+    const limit = this.dailyStudyLimit();
+    if (limit === undefined) return undefined;
     const row = this.db.prepare(`
       SELECT count(*) AS count FROM studies WHERE study_key != ? AND (launched_day = ? OR pending_credits IS NOT NULL)
     `).get(studyKey, day);
@@ -402,10 +423,10 @@ export class Store {
   }
 
   admit(
-    study: StoredStudy | undefined, studyKey: string, scopeKey: string, quoteId: string, day: string, defaultLimit: number,
+    study: StoredStudy | undefined, studyKey: string, scopeKey: string, quoteId: string, day: string,
   ): { study: StoredStudy } | { limit: number } {
     return this.transaction(() => {
-      const limit = this.reachedDailyLimit(studyKey, day, defaultLimit);
+      const limit = this.reachedDailyLimit(studyKey, day);
       if (limit !== undefined) return { limit };
       if (study) return { study };
       const studyId = randomUUID();
@@ -430,9 +451,9 @@ export class Store {
       .run(credits, studyKey);
   }
 
-  reserveRun(studyKey: string, credits: number, day: string, defaultLimit: number): number | undefined {
+  reserveRun(studyKey: string, credits: number, day: string): number | undefined {
     return this.transaction(() => {
-      const limit = this.reachedDailyLimit(studyKey, day, defaultLimit);
+      const limit = this.reachedDailyLimit(studyKey, day);
       if (limit === undefined) this.markPending(studyKey, credits);
       return limit;
     });

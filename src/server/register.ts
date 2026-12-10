@@ -1,7 +1,7 @@
 import type { CallToolResult, ContentBlock, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
-  cancelStudyOutput, checkPlotInput, checkPlotOutput, launchStudyInput, launchStudyOutput,
+  cancelStudyOutput, checkPlotInput, checkPlotOutput, creditsOutput, launchStudyInput, launchStudyOutput,
   listStudiesOutput, studyLookupInput, studyStatusOutput,
 } from "../shared/contracts.js";
 import { roundModelFigure } from "../shared/study-presentation.js";
@@ -17,7 +17,7 @@ export const instructions = [
   "Show the plot and price. Get approval for each launch_study.",
   "After launch, confirm once with price, free cancellation deadline and duration. For monitoring requests, subscribe to study.completed and study.failed for the run_id. End the turn.",
   "Call study_status only when asked. Do not poll or search the web.",
-  "Reuse a matching study reported by already_studied. Honor the user's study cap and the daily limit.",
+  "Reuse a matching study reported by already_studied. Honor any study cap set by the user or in plugin settings.",
   "When a study finishes, read summary, rules and power with get_study. Compare outcomes, estimated IT power, connection voltage, grid connection and the decisive rule.",
   "When a site has no capacity, offer a plot from alternatives and a draft from operator_request. Use figures from tool results.",
 ].join(" ");
@@ -73,7 +73,7 @@ export function registerTools(server: McpServer, studies: Studies): void {
 
   server.registerTool("check_plot", {
     title: "Check a plot",
-    description: "Use this when you need a French plot's area, indicative planning zone, aerial photo, study price or status of a matching study launched today. The zone is a hint. Never state that a data center is allowed from this check.",
+    description: "Use this when you need a French plot's area, indicative planning zone, aerial photo, study price, credit balance or status of a matching study launched today. The zone is a hint. Never state that a data center is allowed from this check.",
     inputSchema: checkPlotInput,
     outputSchema: checkPlotOutput,
     annotations: { ...readOnly, openWorldHint: true },
@@ -147,6 +147,17 @@ export function registerTools(server: McpServer, studies: Studies): void {
     const count = rows.length;
     const message = count ? `${count} ${count === 1 ? "study" : "studies"}, newest first.` : "There are no launched studies.";
     return { ...success(data, message), _meta: { runs } };
+  }));
+
+  server.registerTool("credits", {
+    title: "Check study credits",
+    description: "Use this when the user asks how many Faisabilis study credits are available or reserved.",
+    inputSchema: z.strictObject({}),
+    outputSchema: creditsOutput,
+    annotations: readOnly,
+  }, tool(async () => {
+    const { data, text } = await studies.credits();
+    return success(data, text);
   }));
 
   registerStudySettings(server, studies);

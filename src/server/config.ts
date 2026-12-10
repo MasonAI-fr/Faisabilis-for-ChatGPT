@@ -1,7 +1,5 @@
 import { resolve } from "node:path";
 
-export const maxDailyStudyLimit = 10;
-
 function integer(value: string | undefined, fallback: number, name: string, min: number, max: number): number {
   if (value === undefined) return fallback;
   const parsed = Number(value);
@@ -37,7 +35,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     publicUrl: new URL("/mcp", publicUrl),
     port: integer(env.PORT, 8790, "PORT", 1, 65535),
     engineUrl,
-    dailyStudyLimit: integer(env.DAILY_STUDY_LIMIT, 3, "DAILY_STUDY_LIMIT", 0, maxDailyStudyLimit),
     devSecret: env.DEV_SECRET,
     dataDir: resolve(env.DATA_DIR ?? "data"),
   };

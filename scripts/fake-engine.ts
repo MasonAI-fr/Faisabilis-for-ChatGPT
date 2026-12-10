@@ -48,6 +48,8 @@ export function createFakeEngine(now = Date.now) {
     plotStatus: "studyable" as PlotCheckStatus,
     quoteCredits: 5,
     preparationCredits: 5,
+    billing: { available_credits: 100, reserved_credits: 0, unlimited_credits: false },
+    billingUnavailable: false,
     preparationParcelId: undefined as string | undefined,
     malformedPreparationPreview: false,
     timeoutAfterRun: false,
@@ -74,11 +76,25 @@ export function createFakeEngine(now = Date.now) {
     return state.malformedPreparationPreview ? { ...preparation, preview: "invalid test preview" } : preparation;
   }
 
+  function outOfCredits(price: number): boolean {
+    return !state.billing.unlimited_credits && state.billing.available_credits < price;
+  }
+
+  function refuseCredits(response: ServerResponse): void {
+    json(response, 429, {
+      detail: { code: "quota_exceeded", reason: "insufficient_credits", credits_available: state.billing.available_credits },
+    });
+  }
+
   const http = createServer(async (request, response) => {
     const path = (request.url ?? "").split("?")[0];
     if (!path) return json(response, 404, { detail: "Unknown endpoint" });
     try {
       if (path === "/healthz" && request.method === "GET") return json(response, 200, { status: "ok" });
+      if (path === "/billing/summary" && request.method === "GET") {
+        if (state.billingUnavailable) return json(response, 503, { detail: "Balance unavailable in this test" });
+        return json(response, 200, { ...state.billing, plan: { name: "Synthetic plan" } });
+      }
       if (path === "/feasibility/zone-quick-check" && request.method === "GET") {
         return json(response, 200, {
           zone: "UX-test", description: "Secteur d’activité (exemple fictif)", authoritative: false,
@@ -108,6 +124,7 @@ export function createFakeEngine(now = Date.now) {
           }
           preparationStatus(preparation);
         } else {
+          if (outOfCredits(state.preparationCredits)) return refuseCredits(response);
           preparation = {
             preparation_id: `test-preparation-${randomUUID()}`, status: "ready",
             input_fingerprint: fingerprint, credits_required: state.preparationCredits, free_cancel_seconds: freeCancelSeconds,
@@ -155,6 +172,7 @@ export function createFakeEngine(now = Date.now) {
             return json(response, 409, { detail: { code: "preparation_expired" } });
           }
           if (!preparation.run) {
+            if (outOfCredits(preparation.credits_required)) return refuseCredits(response);
             const started = new Date(now()).toISOString().slice(0, -1).replace("T", " ");
             const run: FakeRun = {
               run_uuid: `test-run-${randomUUID()}`, project_id: state.runs.size + 101,
@@ -165,6 +183,10 @@ export function createFakeEngine(now = Date.now) {
             state.runs.set(run.run_uuid, run);
             preparation.run = run;
             preparation.status = "consumed";
+            if (!state.billing.unlimited_credits) {
+              state.billing.available_credits -= preparation.credits_required;
+              state.billing.reserved_credits += preparation.credits_required;
+            }
           }
           if (state.timeoutAfterRun) {
             state.timeoutAfterRun = false;

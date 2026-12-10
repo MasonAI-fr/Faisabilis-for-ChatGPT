@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { engineRunId, plotCheckStatus, runStatus } from "../shared/contracts.js";
+import { creditsOutput, engineRunId, plotCheckStatus, runStatus, type CreditBalance } from "../shared/contracts.js";
 
 export type Draft = {
   name: string;
@@ -47,6 +47,7 @@ const checkSchema = z.discriminatedUnion("status", [
   }),
   z.object({ status: plotCheckStatus.exclude(["studyable"]) }),
 ]);
+const billingSummarySchema = creditsOutput.extend({ unlimited_credits: z.boolean().optional() });
 const zoneSchema = z.object({
   zone: z.string().nullish(),
   description: z.string().nullish(),
@@ -119,12 +120,20 @@ export class EngineError extends Error {
     readonly kind: "timeout" | "unavailable" | "invalid_response" | "http",
     readonly status?: number,
     readonly code?: string,
+    readonly reason?: string,
+    readonly creditsAvailable?: number,
   ) {
     super("Faisabilis engine request failed.");
   }
 }
 
-const errorSchema = z.object({ detail: z.object({ code: z.string() }) });
+const errorSchema = z.object({
+  detail: z.object({
+    code: z.string().optional(),
+    reason: z.string().optional(),
+    credits_available: z.number().optional(),
+  }),
+});
 
 export class EngineClient {
   constructor(private readonly origin: URL, private readonly timeoutMs = 60_000) {}
@@ -143,8 +152,9 @@ export class EngineClient {
       throw new EngineError(signal.aborted ? "timeout" : "unavailable");
     }
     if (!response.ok) {
-      const data = errorSchema.safeParse(await response.json().catch(() => undefined));
-      throw new EngineError("http", response.status, data.data?.detail.code);
+      const { data } = errorSchema.safeParse(await response.json().catch(() => undefined));
+      const detail = data?.detail;
+      throw new EngineError("http", response.status, detail?.code, detail?.reason, detail?.credits_available);
     }
     const data = schema.safeParse(await response.json().catch(() => undefined));
     if (!data.success) throw new EngineError(signal.aborted ? "timeout" : "invalid_response");
@@ -153,6 +163,11 @@ export class EngineClient {
 
   plotCheck(draft: Draft) {
     return this.request("/feasibility/plot-check", checkSchema, "POST", { draft });
+  }
+
+  async credits(): Promise<CreditBalance> {
+    const { unlimited_credits, ...balance } = await this.request("/billing/summary", billingSummarySchema);
+    return unlimited_credits ? { ...balance, unlimited_credits } : balance;
   }
 
   zone(lon: number, lat: number) {
