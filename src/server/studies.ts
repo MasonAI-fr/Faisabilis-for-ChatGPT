@@ -6,7 +6,7 @@ import {
   type ListStudies, type Plot, type PlotCheckStatus, type Study, type StudyLookup, type StudyStatus,
 } from "../shared/contracts.js";
 import type { Config } from "./config.js";
-import { EngineClient, EngineError, type Draft, type Preparation, type Run } from "./engine.js";
+import { dataCenterDraft, EngineClient, EngineError, type Draft, type Preparation, type Run } from "./engine.js";
 import { ToolError } from "./errors.js";
 import { Geography } from "./geography.js";
 import { localDay, Store, type AttemptOutcome, type Quote, type StoredStudy } from "./store.js";
@@ -96,23 +96,8 @@ export class Studies {
 
   async checkPlot(input: CheckPlotInput): Promise<{ data: CheckPlot; text: string; image?: Buffer }> {
     const parcel = await this.geography.parcel(input);
-    const number = String(Number(parcel.id.slice(10)));
-    const section = parcel.id.slice(8, 10);
-    const draft: Draft = {
-      name: `Centre de données - ${parcel.commune} ${section} ${number}`,
-      site_input: {
-        mode: "parcel_reference", commune_insee: parcel.insee, section, parcel_number: number,
-        prefixe: parcel.id.slice(5, 8), parcel_id: parcel.id,
-      },
-      program: {
-        construction_type: "activity_zone",
-        activity: {
-          kind: "data_center",
-          data_center: input.target_it_mw === undefined ? {} : { it_power_mw: input.target_it_mw },
-        },
-        presentation_style: "faisabilis_feasibility_report",
-      },
-    };
+    const draft = dataCenterDraft(parcel, input.target_it_mw);
+    const { section, parcel_number: number } = draft.site_input;
     const cadastral_ids = [parcel.id];
     const scopeKey = digest(scope(cadastral_ids, draft));
     const previous = this.store.launchedToday(scopeKey, localDay(this.now()));

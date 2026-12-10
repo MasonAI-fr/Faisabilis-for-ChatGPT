@@ -8,11 +8,12 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { createFakeEngine } from "../scripts/fake-engine.js";
+import { smokeEngine } from "../scripts/smoke-engine.js";
 import {
   cancelStudyOutput, checkPlotOutput, launchStudyOutput, listStudiesOutput, studyStatusOutput,
 } from "../src/shared/contracts.js";
 import { readConfig } from "../src/server/config.js";
-import { EngineClient } from "../src/server/engine.js";
+import { dataCenterDraft, EngineClient, EngineError } from "../src/server/engine.js";
 import { Geography } from "../src/server/geography.js";
 import { createFaisabilisServer } from "../src/server/http.js";
 
@@ -135,6 +136,22 @@ function expectError(result: CallToolResult, pattern: RegExp): void {
   if (result.content?.[0]?.type === "text") assert.match(result.content[0].text, pattern);
 }
 
+test("engine smoke releases its preparation if full response parsing fails", async (t) => {
+  const fake = createFakeEngine();
+  const engine = new EngineClient(await listen(fake.http));
+  t.after(() => close(fake.http));
+  fake.state.malformedPreparationPreview = true;
+  const draft = dataCenterDraft({ id: parcelId, commune: commune.nom, insee: commune.code });
+  await assert.rejects(
+    smokeEngine(engine, draft, { lon: 1.1, lat: 43.1 }, () => {}),
+    (error) => error instanceof EngineError && error.kind === "invalid_response",
+  );
+  assert.equal(fake.state.recoverCalls, 1);
+  assert.equal(fake.state.releases, 1);
+  assert.equal([...fake.state.preparations.values()][0]?.status, "released");
+  assert.equal(fake.state.runCalls, 0);
+});
+
 test("MCP exposes the five tools and sends workflow instructions on initialize", async (t) => {
   const h = await harness(t);
   const initialization = await h.rpc("initialize", {
@@ -232,6 +249,10 @@ test("three concurrent approved calls and a fresh equivalent quote share exactly
   assert.equal(h.fake.runCalls, 1);
   assert.deepEqual(h.attempts(), ["launched", "returned_existing", "returned_existing"]);
   assert.match([...h.fake.preparations.keys()][0] ?? "", /^cgpt-[a-f0-9]{32}-01$/);
+  const fingerprint = [...h.fake.preparations.values()][0]?.input_fingerprint;
+  assert.ok(fingerprint);
+  assert.match(fingerprint, /^fake-v1:/);
+  assert.equal(fingerprint.length, 40);
   const trackedRun = h.fake.runs.get(launches[0]?.study.run_id ?? "");
   assert.ok(trackedRun);
   trackedRun.status = "running";
@@ -296,7 +317,7 @@ test("a changed price is released and a new approval uses the next preparation n
 test("a changed parcel releases the preparation before any run", async (t) => {
   const h = await harness(t);
   const quote = await h.check();
-  h.fake.preparationParcelId = "40991000AB0008";
+  h.fake.preparationParcelId = "different-upstream-parcel";
   expectError(await h.call("launch_study", { quote_id: quote.quote_id, approved_credits: 5 }), /different parcel/);
   assert.equal(h.fake.releases, 1);
   assert.equal(h.fake.runCalls, 0);

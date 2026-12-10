@@ -47,6 +47,7 @@ export function createFakeEngine(now = Date.now) {
     quoteCredits: 5,
     preparationCredits: 5,
     preparationParcelId: undefined as string | undefined,
+    malformedPreparationPreview: false,
     timeoutAfterRun: false,
     timeoutAfterPreparation: false,
     prepareCalls: 0,
@@ -65,6 +66,10 @@ export function createFakeEngine(now = Date.now) {
       preparation.status = "expired";
     }
     return preparation.status;
+  }
+
+  function preparationReply(preparation: FakePreparation) {
+    return state.malformedPreparationPreview ? { ...preparation, preview: "invalid test preview" } : preparation;
   }
 
   const http = createServer(async (request, response) => {
@@ -92,7 +97,8 @@ export function createFakeEngine(now = Date.now) {
         state.prepareCalls++;
         const { draft, request_id } = await body(request) as { draft: Draft; request_id: string };
         state.drafts.push(draft);
-        const fingerprint = createHash("sha256").update(JSON.stringify(draft)).digest("hex");
+        const draftDigest = createHash("sha256").update(JSON.stringify(draft)).digest("base64url");
+        const fingerprint = `fake-v1:${draftDigest.slice(0, 32)}`;
         let preparation = state.preparations.get(request_id);
         if (preparation) {
           if (preparation.input_fingerprint !== fingerprint) {
@@ -101,7 +107,7 @@ export function createFakeEngine(now = Date.now) {
           preparationStatus(preparation);
         } else {
           preparation = {
-            preparation_id: randomUUID().replaceAll("-", ""), status: "ready",
+            preparation_id: `test-preparation-${randomUUID()}`, status: "ready",
             input_fingerprint: fingerprint, credits_required: state.preparationCredits, free_cancel_seconds: freeCancelSeconds,
             expires_at: new Date(now() + 20 * 60_000).toISOString(),
             preview: { site_resolution: { parcels: [{ id: state.preparationParcelId ?? draft.site_input.parcel_id }] } },
@@ -112,7 +118,7 @@ export function createFakeEngine(now = Date.now) {
           state.timeoutAfterPreparation = false;
           return;
         }
-        return json(response, 200, preparation);
+        return json(response, 200, preparationReply(preparation));
       }
       const byRequest = /^\/feasibility\/preparations\/by-request\/([^/]+)$/.exec(path);
       if (byRequest?.[1] && request.method === "GET") {
@@ -120,11 +126,12 @@ export function createFakeEngine(now = Date.now) {
         const preparation = state.preparations.get(byRequest[1]);
         if (!preparation) return json(response, 404, { detail: "Préparation introuvable" });
         preparationStatus(preparation);
-        return json(response, 200, preparation);
+        return json(response, 200, preparationReply(preparation));
       }
-      const prepRoute = /^\/feasibility\/preparations\/([a-f0-9]{32})(\/run)?$/.exec(path);
+      const prepRoute = /^\/feasibility\/preparations\/([^/]+)(\/run)?$/.exec(path);
       if (prepRoute?.[1]) {
-        const preparation = [...state.preparations.values()].find((entry) => entry.preparation_id === prepRoute[1]);
+        const id = decodeURIComponent(prepRoute[1]);
+        const preparation = [...state.preparations.values()].find((entry) => entry.preparation_id === id);
         if (!preparation) return json(response, 404, { detail: { code: "preparation_not_found" } });
         const status = preparationStatus(preparation);
         if (!prepRoute[2] && request.method === "DELETE") {
@@ -132,7 +139,7 @@ export function createFakeEngine(now = Date.now) {
             preparation.status = "released";
             state.releases++;
           }
-          return json(response, 200, preparation);
+          return json(response, 200, preparationReply(preparation));
         }
         if (prepRoute[2] && request.method === "POST") {
           state.runCalls++;
@@ -146,9 +153,9 @@ export function createFakeEngine(now = Date.now) {
             return json(response, 409, { detail: { code: "preparation_expired" } });
           }
           if (!preparation.run) {
-            const started = new Date(now()).toISOString().slice(0, -1);
+            const started = new Date(now()).toISOString().slice(0, -1).replace("T", " ");
             const run: FakeRun = {
-              run_uuid: randomUUID().replaceAll("-", ""), project_id: state.runs.size + 101,
+              run_uuid: `test-run-${randomUUID()}`, project_id: state.runs.size + 101,
               status: "queued", current_step: "queued", progress_pct: 0,
               created_at: started, updated_at: started,
               cancellable_until: new Date(now() + freeCancelSeconds * 1_000).toISOString(),
@@ -164,9 +171,9 @@ export function createFakeEngine(now = Date.now) {
           return json(response, 202, { project: { id: preparation.run.project_id }, run: preparation.run });
         }
       }
-      const runRoute = /^\/feasibility\/runs\/([a-f0-9]{32})(\/activity|\/cancel)?$/.exec(path);
+      const runRoute = /^\/feasibility\/runs\/([^/]+)(\/activity|\/cancel)?$/.exec(path);
       if (runRoute?.[1]) {
-        const run = state.runs.get(runRoute[1]);
+        const run = state.runs.get(decodeURIComponent(runRoute[1]));
         if (!run) return json(response, 404, { detail: "Analyse introuvable" });
         if (!runRoute[2] && request.method === "GET") return json(response, 200, run);
         if (runRoute[2] === "/activity" && request.method === "GET") {

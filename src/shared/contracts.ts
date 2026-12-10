@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const identifier = z.string().min(1).max(100);
+export const engineRunId = z.string().min(1);
 export const cadastralId = z.string().regex(/^(?:\d{5}|2[AB]\d{3})\d{3}[A-Z0-9]{2}\d{4}$/);
 export const checkPlotInput = z.object({
   commune: z.string().max(120).optional().describe("French commune name or five-character INSEE code."),
@@ -16,7 +17,7 @@ export const launchStudyInput = z.object({
 }).strict();
 
 export const studyLookupInput = z.object({
-  run_id: identifier.optional().describe("Engine run ID from launch_study."),
+  run_id: engineRunId.optional().describe("Engine run ID from launch_study."),
   study_id: identifier.optional().describe("Faisabilis study ID from launch_study."),
 }).strict();
 
@@ -46,8 +47,8 @@ export const plotSchema = z.object({
 
 export const studySchema = z.object({
   study_id: identifier,
-  project_id: z.int().positive(),
-  run_id: identifier,
+  project_id: z.int(),
+  run_id: engineRunId,
   status: runStatus,
   launched_at: dateTime,
   credits_charged: z.int().nonnegative(),
@@ -87,7 +88,7 @@ export const studyStatusOutput = z.object({
 
 export const cancelStudyOutput = z.object({
   study_id: identifier,
-  run_id: identifier,
+  run_id: engineRunId,
   status: runStatus,
   free_cancel_until: dateTime.nullable(),
 });
@@ -95,7 +96,7 @@ export const cancelStudyOutput = z.object({
 export const listStudiesOutput = z.object({
   studies: z.array(z.object({
     study_id: identifier,
-    run_id: identifier,
+    run_id: engineRunId,
     plot: plotSchema,
     status: runStatus,
     outcome: z.enum(["buildable", "no_capacity"]).optional(),

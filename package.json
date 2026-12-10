@@ -13,6 +13,7 @@
     "start": "node dist/server/index.js",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
+    "smoke:engine": "tsx scripts/smoke-engine.ts",
     "fake-engine": "tsx scripts/fake-engine.ts",
     "package": "node scripts/package-plugin.mjs"
   },
