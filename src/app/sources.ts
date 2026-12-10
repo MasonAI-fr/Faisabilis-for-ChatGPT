@@ -16,16 +16,20 @@ export function citedPages(row: StudyRule): Citation[] {
   return (row.citations ?? []).flatMap(({ doc, pdf_page, quote }) => doc && pdf_page ? [{ doc, pdf_page, quote }] : []);
 }
 
+function citationLabel({ doc, pdf_page }: Citation): string {
+  return `${doc} · Page ${pdf_page}`;
+}
+
 export function citationButton(citation: Citation, open: OpenCitation): HTMLButtonElement {
   const button = document.createElement("button");
   button.className = "citation-link cursor-interaction";
   button.type = "button";
-  button.textContent = `${citation.doc} · Page ${citation.pdf_page}`;
+  button.textContent = citationLabel(citation);
   button.onclick = () => open(citation, button);
   return button;
 }
 
-export function createSources(app: App) {
+export function createSources(app: Pick<App, "callServerTool">) {
   const list = element("source-list");
   const detail = element("source-detail");
   const rules = element("rules");
@@ -133,11 +137,18 @@ export function createSources(app: App) {
       detail.textContent = value;
       button.append(detail);
     }
-    const source = document.createElement("span");
-    source.className = "rule-source";
-    source.textContent = [row.source ?? `${first.doc} · Page ${first.pdf_page}`, row.source_status && (statuses[row.source_status] ?? row.source_status)]
+    const attribution = [row.source, row.source_status && (statuses[row.source_status] ?? row.source_status)]
       .filter(Boolean).join(" · ");
-    button.append(source);
+    if (attribution) {
+      const source = document.createElement("span");
+      source.className = "rule-source";
+      source.textContent = attribution;
+      button.append(source);
+    }
+    const page = document.createElement("span");
+    page.className = "citation-link";
+    page.textContent = citationLabel(first);
+    button.append(page);
     button.onclick = () => void open(first, button);
     entry.append(button);
     if (additional.length) {
