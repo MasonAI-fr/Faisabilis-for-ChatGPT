@@ -1,15 +1,29 @@
 import type { App } from "@modelcontextprotocol/ext-apps";
-import type { PanelSourcePage, StudyRule } from "../shared/study-results.js";
+import type { PanelSourcePage, PanelSourcePageInput, StudyRule } from "../shared/study-results.js";
 import { announce, element, toolMessage } from "./dom.js";
 
-type Citation = { doc: string; pdf_page: number; quote?: string };
+export type Citation = Omit<PanelSourcePageInput, "project_id">;
+type OpenCitation = (citation: Citation, button: HTMLButtonElement) => void;
 const pngDataUrl = "data:image/png;base64,";
-const unavailable = "This source page could not be displayed. Return to the rules and try again.";
+const unavailable = "This source page could not be displayed. Go back and try again.";
 const statuses: Record<string, string> = {
   verified: "Verified", calculated: "Calculated", not_regulated: "Unregulated", not_applicable: "Not applicable",
   unresolved: "To confirm", incomplete_dependency: "To confirm", a_confirmer: "To confirm",
   conflict: "Conflict", orientation: "Guidance", recommendation: "Recommendation",
 };
+
+export function citedPages(row: StudyRule): Citation[] {
+  return (row.citations ?? []).flatMap(({ doc, pdf_page, quote }) => doc && pdf_page ? [{ doc, pdf_page, quote }] : []);
+}
+
+export function citationButton(citation: Citation, open: OpenCitation): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.className = "citation-link cursor-interaction";
+  button.type = "button";
+  button.textContent = `${citation.doc} · Page ${citation.pdf_page}`;
+  button.onclick = () => open(citation, button);
+  return button;
+}
 
 export function createSources(app: App) {
   const list = element("source-list");
@@ -28,6 +42,7 @@ export function createSources(app: App) {
   let project: number | undefined;
   let request = 0;
   let trigger: HTMLElement | undefined;
+  let returnToStudy: (() => void) | undefined;
 
   function scrollToHighlight() {
     const first = marks.firstElementChild as HTMLElement | null;
@@ -39,14 +54,21 @@ export function createSources(app: App) {
     request++;
     detail.hidden = true;
     list.hidden = false;
-    if (restoreFocus && trigger?.isConnected) trigger.focus();
+    if (restoreFocus) {
+      returnToStudy?.();
+      const destination = trigger?.getClientRects().length ? trigger : element(returnToStudy ? "view-study" : "sources-title");
+      destination.focus();
+    }
     trigger = undefined;
+    returnToStudy = undefined;
   }
 
-  async function open(citation: Citation, button: HTMLElement) {
+  async function open(citation: Citation, button: HTMLButtonElement, fromStudy?: () => void) {
     if (project === undefined) return;
     const current = ++request;
     trigger = button;
+    returnToStudy = fromStudy;
+    back.textContent = fromStudy ? "Back to study" : "Back to rules";
     list.hidden = true;
     detail.hidden = false;
     scroll.hidden = true;
@@ -122,12 +144,7 @@ export function createSources(app: App) {
       const citations = document.createElement("ul");
       for (const citation of additional) {
         const item = document.createElement("li");
-        const link = document.createElement("button");
-        link.className = "citation-link cursor-interaction";
-        link.type = "button";
-        link.textContent = `${citation.doc} · Page ${citation.pdf_page}`;
-        link.onclick = () => void open(citation, link);
-        item.append(link);
+        item.append(citationButton(citation, open));
         citations.append(item);
       }
       entry.append(citations);
@@ -144,12 +161,12 @@ export function createSources(app: App) {
 
   return {
     close: showList,
+    open,
     setRules(id: number, rows: StudyRule[]) {
       if (project !== id) showList();
       project = id;
       const cards = rows.flatMap((row) => {
-        const [first, ...additional] = (row.citations ?? []).flatMap(({ doc, pdf_page, quote }) =>
-          doc && pdf_page ? [{ doc, pdf_page, quote }] : []);
+        const [first, ...additional] = citedPages(row);
         return first ? [ruleCard(row, first, additional)] : [];
       });
       rules.replaceChildren(...cards);

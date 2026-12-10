@@ -37,6 +37,25 @@
       <div id="option-panel" role="tabpanel">
         <div id="study-view">
           <div id="study-presentation" class="study-presentation" hidden></div>
+          <div class="study-reading">
+            <p id="study-verdict" class="study-verdict"></p>
+            <dl id="capacity-limit" class="capacity-limit" hidden>
+              <dt>Capacity limit</dt>
+              <dd id="capacity-reason"></dd>
+            </dl>
+            <details id="reading-risks" hidden>
+              <summary class="cursor-interaction">Risks</summary>
+              <ul></ul>
+            </details>
+            <details id="reading-procedures" hidden>
+              <summary class="cursor-interaction">Procedures</summary>
+              <ul></ul>
+            </details>
+            <details id="reading-next" hidden>
+              <summary class="cursor-interaction">Next studies</summary>
+              <ul></ul>
+            </details>
+          </div>
           <dl id="figures" class="figures" aria-label="Key study figures"></dl>
           <section class="power-budget" aria-labelledby="budget-label">
             <label id="budget-label" for="budget-value">Power the grid can give this site (MW)</label>
@@ -73,7 +92,7 @@
 
         <div id="sources-view" class="panel-view" hidden>
           <section id="source-list" aria-labelledby="sources-title">
-            <h2 id="sources-title">Cited rules</h2>
+            <h2 id="sources-title" tabindex="-1">Cited rules</h2>
             <p id="sources-empty" class="panel-status" hidden></p>
             <ul id="rules" class="rule-list"></ul>
           </section>

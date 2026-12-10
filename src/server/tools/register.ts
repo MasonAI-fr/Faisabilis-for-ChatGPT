@@ -62,7 +62,7 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
     const { data, maquette } = await studies.panel({ project_id, scenario_id });
     return {
       ...success({ summary: studySummaryForModel(data.summary), scenario_id: data.scenario_id }, "Opened the Faisabilis study panel."),
-      _meta: { summary: data.summary, rules: data.rules, maquette, files: data.files },
+      _meta: { summary: data.summary, rules: data.rules, maquette, files: data.files, reading: data.reading },
     };
   }));
 

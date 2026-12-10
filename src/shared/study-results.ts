@@ -105,8 +105,9 @@ export const getStudyOutput = z.object({
 
 export const showStudyOutput = getStudyOutput.pick({ summary: true, scenario_id: true })
   .partial({ summary: true });
+const studyReading = getStudyOutput.pick({ risks: true, procedures: true, next_studies: true });
 export const panelStudyOutput = getStudyOutput.pick({ summary: true, scenario_id: true, rules: true, files: true })
-  .required({ files: true });
+  .required({ files: true }).extend({ reading: studyReading });
 
 export const panelSourcePageInput = z.strictObject({
   project_id: projectId.describe("The completed study that cites this document."),
@@ -130,6 +131,7 @@ export type PanelStudyInput = z.infer<typeof panelStudyInput>;
 export type GetStudy = z.infer<typeof getStudyOutput>;
 export type ShowStudy = z.infer<typeof showStudyOutput>;
 export type PanelStudy = z.infer<typeof panelStudyOutput>;
+export type StudyReading = z.infer<typeof studyReading>;
 export type StudyRule = z.infer<typeof studyRow>;
 export type PanelSourcePageInput = z.infer<typeof panelSourcePageInput>;
 export type PanelSourcePage = z.infer<typeof panelSourcePageOutput>;

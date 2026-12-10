@@ -122,7 +122,7 @@ export class StudyResults {
   async panel(input: PanelStudyInput) {
     const project = input.project_id;
     const result = await this.read(project, input.scenario_id, true);
-    const { summary, scenario_id, rules } = result;
+    const { summary, scenario_id, rules, tables } = result;
     const [assets, delivery] = await Promise.all([
       this.engine.assets(project).catch(() => []),
       scenario_id === undefined ? undefined : this.engine.maquette(project, scenario_id).catch(() => undefined),
@@ -137,11 +137,12 @@ export class StudyResults {
       else files[previous] = file;
     }
     const maquette = maquetteSchema.safeParse(delivery?.maquette).data;
-    return { data: { summary, scenario_id, rules, files }, maquette };
+    const { risks, procedures, next_studies } = tables;
+    return { data: { summary, scenario_id, rules, files, reading: { risks, procedures, next_studies } }, maquette };
   }
 
   async sourcePage({ project_id, doc, pdf_page, quote }: PanelSourcePageInput) {
-    const { rules, generation } = await this.read(project_id);
+    const { project: { generation }, study } = await this.finishedProject(project_id);
     const folded = foldDocumentName(doc);
     const asset = (await this.engine.assets(project_id)).findLast(({ kind, meta, generation: revision }) => {
       const hash = meta?.document_sha256;
@@ -153,10 +154,13 @@ export class StudyResults {
 
     const name = asset?.meta?.document_name ?? doc;
     const aliases = new Set([folded, foldDocumentName(name), `${sha256.toLowerCase()}.pdf`]);
-    const reference = rules.flatMap((row) => row.citations ?? []).find((citation) =>
+    const tables = [study.data_center, ...(study.scenarios ?? []).map((option) => option.data_center)];
+    const rows = [...(study.regulatory_rows ?? []), ...tables.flatMap((table) =>
+      [...(table?.risk_rows ?? []), ...(table?.procedure_rows ?? [])])];
+    const reference = rows.flatMap((row) => row.citations ?? []).find((citation) =>
       citation.doc && aliases.has(foldDocumentName(citation.doc)) && citation.pdf_page === pdf_page
       && (quote === undefined || citation.quote === quote));
-    if (quote !== undefined && !reference) throw new ToolError("Open the quote from the cited rule in this study.");
+    if (quote !== undefined && !reference) throw new ToolError("Open the quote from its citation in this study.");
 
     try {
       const { image, width, height, highlights } = await this.engine.sourcePage(
@@ -165,7 +169,7 @@ export class StudyResults {
       return { data: { doc: name, pdf_page, width, height, highlights }, image };
     } catch (error) {
       if (error instanceof EngineError && [404, 409, 415].includes(error.status ?? 0)) {
-        throw new ToolError("This source page is unavailable. Return to the rules and choose another citation.");
+        throw new ToolError("This source page is unavailable. Go back and choose another citation.");
       }
       throw error;
     }

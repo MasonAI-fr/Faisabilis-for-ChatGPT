@@ -29,7 +29,7 @@ function studyRpc(origin: string) {
   let requestId = 0;
   return async (method: string, params: object) => {
     const response = await fetch(`${origin}/mcp`, {
-      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Connection: "close" },
       body: JSON.stringify({ jsonrpc: "2.0", id: ++requestId, method, params }),
     });
     const body = await response.text();
@@ -80,7 +80,7 @@ test("a listed report works after the server restarts while the study is still p
   assert.equal(report?.kind, "report_pdf");
   assert.ok(report);
   const url = new URL(new URL(report.url).pathname, origin);
-  assert.equal((await fetch(url, { method: "HEAD" })).status, 200);
+  assert.equal((await fetch(url, { method: "HEAD", headers: { Connection: "close" } })).status, 200);
 
   await close(plugin.http);
   plugin.store.close();
@@ -101,6 +101,13 @@ test("a listed report works after the server restarts while the study is still p
 
 test("study tools keep engine citations, empty option tables and panel-only geometry", async (t) => {
   const citation = { doc: "Règlement.pdf", pdf_page: 3, quote: "  Emprise réglementée.  ", page_region: [0, 0, 1, 1] };
+  const riskCitation = { ...citation, pdf_page: 4, quote: "  Un risque à étudier.  " };
+  const procedureCitation = { ...citation, pdf_page: 5, quote: "  Une procédure à suivre.  " };
+  const risk = { label: "Inondation", explanation: "Vérifier le niveau de la nappe.", source: "Carte locale" };
+  const optionRisk = { ...risk, explanation: "  Relever la cote des accès.  ", citations: [riskCitation] };
+  const procedure = { label: "Autorisation", source: "Règlement local", citations: [procedureCitation] };
+  const nextStudies = ["  Étudier le raccordement.  "];
+  const readingSections = ["risks", "procedures", "next_studies"];
   const sourceHash = "a".repeat(64);
   const sourceImage = "data:image/png;base64,AAAA";
   const highlights = [[5, 6, 16, 17]];
@@ -114,7 +121,8 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   const engine = createServer((req, res) => {
     paths.push(req.url ?? "");
     const json = (value: object) => res.setHeader("Content-Type", "application/json").end(JSON.stringify(value));
-    if (new URL(req.url ?? "/", "http://localhost").pathname === `/feasibility/documents/${sourceHash}/page/3`) {
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    if ([3, 4, 5].some((page) => pathname === `/feasibility/documents/${sourceHash}/page/${page}`)) {
       return json({ image: sourceImage, width: 100, height: 200, highlights });
     }
     switch (req.url) {
@@ -122,8 +130,8 @@ test("study tools keep engine citations, empty option tables and panel-only geom
         return json({ id: 7, status: "done", generation: 1, validation: {
           agent_python_scenario_ids: [15, 13], agent_python_study: {
             regulatory_rows: [{ label: "Emprise", value: 0, unit: " ", citations: [citation] }],
-            data_center: { power_rows: [{ label: "Réseau", value: "26,5" }] },
-            scenarios: [{ data_center: { power_rows: [] } }, {}],
+            data_center: { power_rows: [{ label: "Réseau", value: "26,5" }], risk_rows: [risk], procedure_rows: [procedure], next_studies: nextStudies },
+            scenarios: [{ data_center: { power_rows: [], risk_rows: [optionRisk], procedure_rows: [] } }, {}],
           },
         } });
       case "/feasibility/projects/7/runs":
@@ -172,14 +180,17 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   assert.deepEqual((await call("show_study", {}))._meta, { view: "list" });
   assert.equal((await fetch(`${origin}/files/studies/7/8`, { method: "HEAD" })).status, 200);
 
-  const study = getStudyOutput.parse((await call("get_study", { project_id: 7, sections: ["rules", "power"] })).structuredContent);
+  const study = getStudyOutput.parse((await call("get_study", { project_id: 7, sections: ["rules", "power", ...readingSections] })).structuredContent);
   assert.equal(study.summary.finished_at, "2026-10-01T12:00:00.000Z");
   assert.equal(study.summary.outcome, "buildable");
   assert.equal(study.summary.options[1]?.grid_request_mva, 9.13);
   assert.equal(study.summary.options[1]?.height_m, 17.54);
   assert.deepEqual(study.rules, [{ label: "Emprise", value: 0, citations: [citation] }]);
   assert.deepEqual(study.power, [{ label: "Réseau", value: "26,5" }]);
-  const option = getStudyOutput.parse((await call("get_study", { project_id: 7, scenario_id: 15, sections: ["power"] })).structuredContent);
+  assert.deepEqual(study.risks, [risk]);
+  assert.deepEqual(study.procedures, [procedure]);
+  assert.deepEqual(study.next_studies, nextStudies);
+  const option = getStudyOutput.parse((await call("get_study", { project_id: 7, scenario_id: 15, sections: ["power", ...readingSections] })).structuredContent);
   assert.deepEqual(option.power, []);
   assert.equal(option.summary.table_counts.power, 0);
   assert.equal((await call("get_study", { project_id: 7, scenario_id: 16 })).isError, true);
@@ -192,10 +203,15 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   assert.deepEqual(result._meta?.maquette, maquette);
   const panel = await call("panel_study", { project_id: 7, scenario_id: 15 });
   assert.deepEqual(panel._meta?.maquette, maquette);
-  const { files, summary: exact } = panelStudyOutput.parse(panel.structuredContent);
+  const { files, summary: exact, reading } = panelStudyOutput.parse(panel.structuredContent);
   assert.equal(exact.options[1]?.grid_request_mva, 9.1273658);
   assert.equal(exact.options[1]?.height_m, 17.5432846);
   assert.deepEqual(result._meta?.summary, exact);
+  assert.deepEqual(reading, { risks: [optionRisk], procedures: [], next_studies: nextStudies });
+  assert.deepEqual(reading, { risks: option.risks, procedures: option.procedures, next_studies: option.next_studies });
+  assert.deepEqual(result._meta?.reading, reading);
+  const inherited = panelStudyOutput.parse((await call("panel_study", { project_id: 7, scenario_id: 13 })).structuredContent);
+  assert.deepEqual(inherited.reading, { risks: [risk], procedures: [procedure], next_studies: nextStudies });
   assert.deepEqual(files, [
     { kind: "maquette_view_png", scenario_id: 15, url: "https://study.example.test/files/studies/7/8" },
     { kind: "presentation_png", scenario_id: 15, url: "https://study.example.test/files/studies/7/11" },
@@ -221,6 +237,15 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   assert.equal((await call("panel_source_page", { project_id: 7, doc: citation.doc, pdf_page: 3, quote: "Un autre texte" })).isError, true);
   assert.equal((await call("panel_source_page", { project_id: 7, doc: "Different.pdf", pdf_page: 3 })).isError, true);
   assert.equal(sourcePaths().length, 1);
+  for (const { doc, pdf_page, quote } of [riskCitation, procedureCitation]) {
+    const cited = await call("panel_source_page", { project_id: 7, doc, pdf_page, quote });
+    assert.deepEqual(panelSourcePageOutput.parse(cited.structuredContent).highlights, highlights);
+    assert.deepEqual(cited._meta, { image: sourceImage });
+    const sent = new URL(sourcePaths().at(-1)!, "http://localhost");
+    assert.equal(sent.pathname, `/feasibility/documents/${sourceHash}/page/${pdf_page}`);
+    assert.equal(sent.searchParams.get("quote"), quote);
+    assert.equal(sent.searchParams.get("region"), "0,0,1,1");
+  }
 
   const list = await rpc("tools/list", {});
   const tools: { name: string; _meta: object }[] = list.tools;

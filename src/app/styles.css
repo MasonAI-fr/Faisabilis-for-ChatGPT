@@ -119,6 +119,20 @@ button:focus-visible, summary:focus-visible {
 .picture-scroll img { display: block; width: 100%; height: auto; margin-inline: auto; }
 .picture-scroll[data-actual-size] img { width: auto; max-width: none; }
 
+.study-reading { margin-top: 12px; overflow-wrap: anywhere; }
+.study-verdict { padding: 9px 10px; border-inline-start: 2px solid var(--study-accent); border-radius: 0 8px 8px 0; background: var(--study-accent-bg); }
+.capacity-limit { display: flex; flex-wrap: wrap; gap: 1px 8px; margin: 8px 0; }
+.capacity-limit dt, .reading-source { color: var(--study-quiet); }
+.capacity-limit dd { margin: 0; font-weight: 580; }
+.study-reading details { margin-top: 6px; border: 1px solid var(--study-stroke); border-radius: 9px; }
+.study-reading summary { padding: 7px 9px; font-weight: 600; border-radius: inherit; }
+.study-reading summary:hover { background: var(--study-accent-bg); }
+.study-reading ul { margin: 0; padding: 0 9px; list-style: none; }
+.study-reading li { display: grid; gap: 3px; padding: 7px 0; border-top: 1px solid var(--study-stroke); white-space: pre-wrap; }
+.reading-source { font-size: 12px; }
+.reading-citations { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.reading-citations .citation-link { max-width: 100%; white-space: normal; }
+
 .options { display: flex; gap: 4px; overflow: auto; border-bottom: 1px solid var(--study-stroke); }
 .option {
   flex: 0 0 auto;
