@@ -57,7 +57,7 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
   }, tool(async ({ project_id, scenario_id }: ShowStudyInput) => {
     if (project_id === undefined) {
       if (scenario_id !== undefined) throw new ToolError("Provide the project ID to open a particular option.");
-      return { ...success({}, "Choose a study from the Faisabilis panel."), _meta: { studies: studies.choices() } };
+      return { ...success({}, "Choose a study from the Faisabilis panel."), _meta: { view: "list" } };
     }
     const { data, maquette } = await studies.panel({ project_id, scenario_id });
     return {

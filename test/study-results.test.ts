@@ -109,6 +109,7 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   const summary = await call("get_study", { project_id: 7 });
   assert.deepEqual(Object.keys(summary.structuredContent ?? {}), ["summary"]);
   assert.deepEqual([...paths].sort(), ["/feasibility/projects/7", "/feasibility/projects/7/runs", "/feasibility/projects/7/scenarios"]);
+  assert.deepEqual((await call("show_study", {}))._meta, { view: "list" });
   assert.equal((await fetch(`${origin}/files/studies/7/8`)).status, 404);
 
   const study = getStudyOutput.parse((await call("get_study", { project_id: 7, sections: ["rules", "power"] })).structuredContent);

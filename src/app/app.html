@@ -9,8 +9,11 @@
   <main>
     <p id="status" class="panel-status" role="status">Loading the Faisabilis panel…</p>
     <section id="study-list" hidden aria-labelledby="list-title">
-      <h1 id="list-title">Faisabilis studies</h1>
-      <p id="empty-list" hidden>No studies have been launched in Faisabilis for ChatGPT.</p>
+      <header class="list-header">
+        <h1 id="list-title">Faisabilis studies</h1>
+        <button id="refresh-list" class="btn btn-secondary" type="button">Refresh</button>
+      </header>
+      <p id="list-status" class="panel-status" role="status" hidden></p>
       <ul id="choices"></ul>
     </section>
 
@@ -27,6 +30,7 @@
         <button id="view-study" class="btn btn-secondary" type="button" aria-current="page">Study</button>
         <button id="view-sources" class="btn btn-secondary" type="button">Sources</button>
         <button id="view-pictures" class="btn btn-secondary" type="button">Pictures</button>
+        <button id="view-list" class="btn btn-secondary" type="button" aria-label="All studies">Studies</button>
       </nav>
       <div id="options" class="options" role="tablist" aria-label="Study options"></div>
       <p id="option-status" class="panel-status" role="status" hidden></p>

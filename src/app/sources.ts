@@ -143,6 +143,7 @@ export function createSources(app: App) {
   };
 
   return {
+    close: showList,
     setRules(id: number, rows: StudyRule[]) {
       if (project !== id) showList();
       project = id;

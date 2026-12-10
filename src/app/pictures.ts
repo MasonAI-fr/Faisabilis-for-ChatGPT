@@ -112,6 +112,7 @@ export function createPictures(app: App) {
   };
 
   return {
+    close() { if (dialog.open) dialog.close(); },
     setFiles(project: number, scenario: number | undefined, files: StudyFile[]) {
       const key = `${project}/${scenario}`;
       if (selected !== key && dialog.open) dialog.close();

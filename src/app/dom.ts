@@ -6,6 +6,10 @@ export function announce(node: HTMLElement, text: string) {
   node.textContent = text;
   node.hidden = !text;
 }
+
+export function parcelName(id: string): string {
+  return `${id.slice(8, 10)} ${id.slice(10)}`;
+}
 import type { App } from "@modelcontextprotocol/ext-apps";
 
 export type ToolResult = Awaited<ReturnType<App["callServerTool"]>>;

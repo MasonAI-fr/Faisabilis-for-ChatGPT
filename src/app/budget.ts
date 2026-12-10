@@ -123,8 +123,8 @@ export function createBudgetControl(
   };
 
   return {
-    setStudy(next: StudySummary, selected?: number) {
-      if (study?.project_id !== next.project_id) {
+    setStudy(next?: StudySummary, selected?: number) {
+      if (study?.project_id !== next?.project_id) {
         input.value = "";
         input.removeAttribute("aria-invalid");
         facts = undefined;

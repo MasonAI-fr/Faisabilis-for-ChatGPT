@@ -5,6 +5,7 @@ import {
   permissionNote, type CheckPlot, type CheckPlotInput, type LaunchStudy, type LaunchStudyInput,
   type ListStudies, type Plot, type PlotCheckStatus, type Study, type StudyLookup, type StudyStatus,
 } from "../shared/contracts.js";
+import type { StudyListRun } from "../shared/study-results.js";
 import type { Config } from "./config.js";
 import { dataCenterDraft, EngineClient, EngineError, type Draft, type Preparation, type Run } from "./engine.js";
 import { ToolError } from "./errors.js";
@@ -374,8 +375,8 @@ export class Studies {
     };
   }
 
-  async list(): Promise<ListStudies> {
-    const studies = await Promise.all(this.store.launchedStudies().map(async (study) => {
+  async list(): Promise<(ListStudies["studies"][number] & StudyListRun)[]> {
+    return Promise.all(this.store.launchedStudies().map(async (study) => {
       const run = await this.engine.run(study.run_id);
       this.store.refreshRun(run);
       let outcome: "buildable" | "no_capacity" | undefined;
@@ -396,11 +397,10 @@ export class Studies {
       if (!quote) throw new Error("A tracked study lost its stored plot.");
       return {
         study_id: study.study_id, run_id: study.run_id, plot: quote.plot, status: run.status,
-        outcome, best_it_power_mw, launched_at: study.launched_at,
+        project_id: study.project_id, progress_pct: run.progress_pct, outcome, best_it_power_mw, launched_at: study.launched_at,
         finished_at: run.completed_at ?? run.failed_at ?? run.cancelled_at ?? null,
         attempts_recorded: this.store.attemptCount(study.study_key),
       };
     }));
-    return { studies };
   }
 }

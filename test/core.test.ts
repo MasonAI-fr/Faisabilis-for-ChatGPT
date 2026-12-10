@@ -510,15 +510,24 @@ test("study_status reads activity, and list_studies refreshes delivered IT power
     progress_pct: 42, elapsed_minutes: 6, pages_read: 7, official_sources: 2,
     current_document: "Règlement de la commune fictive",
   });
+  const running = await h.call("list_studies");
+  assert.equal(listStudiesOutput.parse(running.structuredContent).studies[0]?.status, "running");
+  assert.deepEqual(running._meta?.runs, { [study.study_id]: { project_id: study.project_id, progress_pct: 42 } });
+  assert.doesNotMatch(JSON.stringify(running.structuredContent), /progress_pct/);
   run.status = "completed";
   run.progress_pct = 95;
   const partial = listStudiesOutput.parse((await h.call("list_studies")).structuredContent);
   assert.equal(partial.studies[0]?.outcome, undefined);
   run.progress_pct = 100;
   run.completed_at = new Date(Date.parse(study.launched_at) + 9 * 60_000).toISOString();
-  const listed = listStudiesOutput.parse((await h.call("list_studies")).structuredContent);
+  h.fake.optionPowers = [16.123491, 8];
+  const finished = await h.call("list_studies");
+  const listed = listStudiesOutput.parse(finished.structuredContent);
   assert.equal(listed.studies[0]?.status, "completed");
-  assert.equal(listed.studies[0]?.best_it_power_mw, 16);
+  assert.equal(listed.studies[0]?.best_it_power_mw, 16.12);
+  assert.deepEqual(finished._meta?.runs, { [study.study_id]: {
+    project_id: study.project_id, progress_pct: 100, best_it_power_mw: 16.123491,
+  } });
   assert.equal(listed.studies[0]?.outcome, "buildable");
   assert.equal(listed.studies[0]?.finished_at, run.completed_at);
   assert.equal(listed.studies[0]?.attempts_recorded, 1);

@@ -4,6 +4,7 @@ import {
   cancelStudyOutput, checkPlotInput, checkPlotOutput, launchStudyInput, launchStudyOutput,
   listStudiesOutput, studyLookupInput, studyStatusOutput,
 } from "../shared/contracts.js";
+import { roundModelFigure } from "../shared/study-presentation.js";
 import { EngineError } from "./engine.js";
 import { ToolError } from "./errors.js";
 import { aerialResourceUri } from "./aerial-preview.js";
@@ -137,9 +138,15 @@ export function registerTools(server: McpServer, studies: Studies): void {
     outputSchema: listStudiesOutput,
     annotations: readOnly,
   }, tool(async () => {
-    const data = await studies.list();
-    const count = data.studies.length;
-    return success(data, count ? `${count} ${count === 1 ? "study" : "studies"}, newest first.` : "There are no launched studies.");
+    const rows = await studies.list();
+    const runs = Object.fromEntries(rows.map(({ study_id, project_id, progress_pct, best_it_power_mw }) =>
+      [study_id, { project_id, progress_pct, best_it_power_mw }]));
+    const data = { studies: rows.map(({ project_id, progress_pct, best_it_power_mw, ...row }) => ({
+      ...row, best_it_power_mw: best_it_power_mw === undefined ? undefined : roundModelFigure(best_it_power_mw),
+    })) };
+    const count = rows.length;
+    const message = count ? `${count} ${count === 1 ? "study" : "studies"}, newest first.` : "There are no launched studies.";
+    return { ...success(data, message), _meta: { runs } };
   }));
 
   registerStudySettings(server, studies);

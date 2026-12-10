@@ -1,7 +1,7 @@
 import { maquetteSchema } from "../../shared/maquette.js";
 import {
   studyFileKind, type GetStudy, type GetStudyInput, type PanelSourcePageInput, type PanelStudyInput,
-  type StudyChoice, type StudyFile, type StudySummary,
+  type StudyFile, type StudySummary,
 } from "../../shared/study-results.js";
 import type { Config } from "../config.js";
 import { EngineError } from "../engine.js";
@@ -115,13 +115,6 @@ export class StudyResults {
       this.remember(data.files, generation);
     }
     return data;
-  }
-
-  choices(): StudyChoice[] {
-    return this.store.launchedStudies().flatMap(({ project_id, quote_id }) => {
-      const plot = this.store.quote(quote_id)?.plot;
-      return plot ? [{ project_id, plot: { commune: plot.commune, cadastral_ids: plot.cadastral_ids } }] : [];
-    });
   }
 
   async panel(input: PanelStudyInput) {

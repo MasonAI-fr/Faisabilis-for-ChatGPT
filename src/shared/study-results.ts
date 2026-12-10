@@ -136,4 +136,4 @@ export type PanelSourcePage = z.infer<typeof panelSourcePageOutput>;
 export type StudySummary = z.infer<typeof studySummary>;
 export type StudyOption = z.infer<typeof studyOption>;
 export type StudyFile = z.infer<typeof studyFiles>[number];
-export type StudyChoice = { project_id: number; plot: Pick<StudySummary["plot"], "commune" | "cadastral_ids"> };
+export type StudyListRun = { project_id: number; progress_pct: number; best_it_power_mw?: number };

@@ -3,14 +3,15 @@ import { OpenAIExtensions } from "@openai/mcp-extensions/app";
 import "@openai/mcp-extensions/app/styles.css";
 import "./styles.css";
 import type { Maquette } from "../shared/maquette.js";
-import type { PanelStudy, ShowStudy, StudyChoice, StudyFile, StudyOption, StudyRule, StudySummary } from "../shared/study-results.js";
+import type { PanelStudy, ShowStudy, StudyFile, StudyOption, StudyRule, StudySummary } from "../shared/study-results.js";
 import { createBudgetControl, optionContext } from "./budget.js";
-import { announce, element, toolMessage } from "./dom.js";
+import { announce, element, parcelName, toolMessage } from "./dom.js";
 import { createPictures } from "./pictures.js";
 import { createSources } from "./sources.js";
+import { createStudyList } from "./study-list.js";
 import { createViewer } from "./viewer.js";
 
-type PanelMeta = { summary?: StudySummary; maquette?: Maquette; files?: StudyFile[]; studies?: StudyChoice[]; rules?: StudyRule[] };
+type PanelMeta = { summary?: StudySummary; maquette?: Maquette; files?: StudyFile[]; rules?: StudyRule[]; view?: "list" };
 const studyViews = ["study", "sources", "pictures"] as const;
 
 const status = element("status");
@@ -37,6 +38,7 @@ const app = new App({ name: "Faisabilis study", version: "1.0.0" }, { availableD
 const openai = new OpenAIExtensions(app);
 const sources = createSources(app);
 const pictures = createPictures(app);
+const studyList = createStudyList(app, (project) => void select(project));
 let viewer: ReturnType<typeof createViewer>;
 let viewerProject: number | undefined;
 let viewerUnavailable = false;
@@ -61,6 +63,7 @@ function showView(view: typeof studyViews[number]) {
 }
 
 for (const view of studyViews) element(`view-${view}`).onclick = () => showView(view);
+element("view-list").onclick = openStudyList;
 
 function publishContext(text: string, data: Record<string, unknown>) {
   const extension = openai.modelContext;
@@ -71,10 +74,6 @@ function publishContext(text: string, data: Record<string, unknown>) {
     if (extension) await extension.update(params, options);
     else await app.updateModelContext(params, options);
   }).catch(() => undefined);
-}
-
-function parcelName(id: string): string {
-  return `${id.slice(8, 10)} ${id.slice(10)}`;
 }
 
 function labeledValue(label: string, value: string | Node): HTMLDivElement {
@@ -241,6 +240,7 @@ function renderStudy(
     renderTabs(summary);
   }
   active = { summary, scenario };
+  if (!chooser.hidden) studyList.cancel();
   chooser.hidden = true;
   studySection.hidden = false;
   announce(status, "");
@@ -261,26 +261,16 @@ function renderStudy(
   return option;
 }
 
-function renderChoices(studies: StudyChoice[]) {
+function openStudyList() {
+  cancelSelection();
   active = undefined;
+  budget.setStudy();
+  pictures.close();
+  sources.close();
   studySection.hidden = true;
   chooser.hidden = false;
   announce(status, "");
-  element("empty-list").hidden = studies.length > 0;
-  const list = element("choices");
-  list.replaceChildren();
-  for (const { project_id, plot } of studies) {
-    const item = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn btn-secondary cursor-interaction";
-    const first = plot.cadastral_ids[0];
-    const commune = plot.commune ?? `Project ${project_id}`;
-    button.textContent = first ? `${commune} · ${parcelName(first)}` : commune;
-    button.onclick = () => void select(project_id);
-    item.append(button);
-    list.append(item);
-  }
+  void studyList.load();
 }
 
 function cancelSelection() {
@@ -363,7 +353,7 @@ app.ontoolresult = (result) => {
     const meta = result._meta as PanelMeta | undefined;
     if (meta?.summary && meta.rules) renderStudy(meta.summary, data?.scenario_id, meta.maquette, meta.files, meta.rules);
     else if (data?.summary) void select(data.summary.project_id, data.scenario_id);
-    else if (data || meta?.studies) renderChoices(meta?.studies ?? []);
+    else if (data || meta?.view === "list") openStudyList();
     else announce(status, "The study data is missing. Open the study again from the conversation.");
   } catch {
     announce(status, "The study could not be displayed. Open it again from the conversation.");
@@ -372,6 +362,7 @@ app.ontoolresult = (result) => {
 app.onteardown = () => {
   clearTimeout(initialResultTimer);
   requestNumber++;
+  studyList.cancel();
   viewer?.dispose();
   colorPreference.removeEventListener("change", updateTheme);
   return {};
