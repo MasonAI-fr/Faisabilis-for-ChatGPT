@@ -1,0 +1,30 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "faisabilis",
+  "version": "0.1.0",
+  "description": "Check French cadastral plots and follow data center feasibility studies.",
+  "author": {
+    "name": "Mason AI"
+  },
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/get-started/SKILL.md",
+      "interface": {
+        "displayName": "Faisabilis",
+        "shortDescription": "Scout data center sites",
+        "longDescription": "Find a French parcel by cadastral reference and see its area, planning zone, aerial photo and quoted study credits. Approve a feasibility study to start it, then follow its progress in chat. A quick plot check provides a planning zone for orientation. A study is needed to assess whether a data center is allowed.",
+        "developerName": "Mason AI",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"],
+        "websiteURL": "https://faisabilis.fr",
+        "defaultPrompt": ["Check a French cadastral plot for a data center study."],
+        "brandColor": "#204768",
+        "brandColorDark": "#A1DBF7",
+        "logo": "./assets/icon.svg",
+        "logoDark": "./assets/icon-dark.svg",
+        "composerIcon": "./assets/icon.svg",
+        "composerIconDark": "./assets/icon-dark.svg"
+      }
+    }
+  }
+}

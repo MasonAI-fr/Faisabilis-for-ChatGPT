@@ -1,0 +1,179 @@
+import { z } from "zod";
+import { cadastralId, plotCheckStatus, runStatus } from "../shared/contracts.js";
+
+export type Draft = {
+  name: string;
+  site_input: {
+    mode: "parcel_reference";
+    commune_insee: string;
+    section: string;
+    parcel_number: string;
+    prefixe: string;
+    parcel_id: string;
+  };
+  program: {
+    construction_type: "activity_zone";
+    activity: { kind: "data_center"; data_center: { it_power_mw?: number } };
+    presentation_style: "faisabilis_feasibility_report";
+  };
+};
+
+const checkSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("studyable"),
+    credits_required: z.int().nonnegative(),
+    parcel_ids: z.array(cadastralId).min(1),
+  }),
+  z.object({ status: plotCheckStatus.exclude(["studyable"]) }),
+]);
+const zoneSchema = z.object({
+  zone: z.string().nullish(),
+  description: z.string().nullish(),
+  zones: z.array(z.object({ zone: z.string().nullish(), document: z.string().nullish() })).nullish(),
+});
+const preparationSchema = z.object({
+  preparation_id: z.string().regex(/^[a-f0-9]{32}$/),
+  status: z.enum(["preparing", "ready", "unpriced", "expired", "released", "consumed"]),
+  input_fingerprint: z.string().regex(/^[a-f0-9]{64}$/).nullish(),
+  credits_required: z.int().nonnegative().nullish(),
+  free_cancel_seconds: z.int().nonnegative().nullish(),
+  preview: z.object({
+    site_resolution: z.object({
+      parcels: z.array(z.object({ id: cadastralId })).optional(),
+    }).nullish(),
+  }).nullish(),
+});
+const engineTimestamp = z.iso.datetime({ local: true, offset: true }).transform((timestamp) =>
+  new Date(/(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp) ? timestamp : `${timestamp}Z`).toISOString(),
+);
+const runSchema = z.object({
+  run_uuid: z.string().regex(/^[a-f0-9]{32}$/),
+  project_id: z.int().positive(),
+  status: runStatus,
+  current_step: z.string().nullish(),
+  progress_pct: z.int().min(0).max(100),
+  created_at: engineTimestamp,
+  updated_at: engineTimestamp.optional(),
+  completed_at: engineTimestamp.nullish(),
+  failed_at: engineTimestamp.nullish(),
+  cancelled_at: engineTimestamp.nullish(),
+  cancellable_until: engineTimestamp.nullish(),
+});
+const launchSchema = z.object({
+  project: z.object({ id: z.int().positive() }),
+  run: runSchema,
+});
+const activitySchema = z.object({
+  counters: z.object({
+    pages_lues: z.int().nonnegative().nullish(),
+    sources_officielles: z.int().nonnegative().nullish(),
+  }).nullish(),
+  current_document: z.object({ title: z.string().nullish() }).nullish(),
+});
+const scenariosSchema = z.array(z.object({
+  metrics: z.object({
+    it_power_mw: z.number().nonnegative().nullish(),
+  }).nullish(),
+}));
+
+export type Preparation = z.infer<typeof preparationSchema>;
+export type Run = z.infer<typeof runSchema>;
+
+export class EngineError extends Error {
+  constructor(
+    readonly kind: "timeout" | "unavailable" | "invalid_response" | "http",
+    readonly status?: number,
+    readonly code?: string,
+  ) {
+    super("Faisabilis engine request failed.");
+  }
+}
+
+const errorSchema = z.object({ detail: z.object({ code: z.string() }) });
+
+export class EngineClient {
+  constructor(private readonly origin: URL, private readonly timeoutMs = 60_000) {}
+
+  private async request<T>(path: string, schema: z.ZodType<T>, method = "GET", body?: object): Promise<T> {
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(new URL(path, this.origin), {
+        method,
+        signal,
+        redirect: "error",
+        ...(body && { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
+      });
+    } catch {
+      throw new EngineError(signal.aborted ? "timeout" : "unavailable");
+    }
+    if (!response.ok) {
+      const data = errorSchema.safeParse(await response.json().catch(() => undefined));
+      throw new EngineError("http", response.status, data.data?.detail.code);
+    }
+    const data = schema.safeParse(await response.json().catch(() => undefined));
+    if (!data.success) throw new EngineError(signal.aborted ? "timeout" : "invalid_response");
+    return data.data;
+  }
+
+  plotCheck(draft: Draft) {
+    return this.request("/feasibility/plot-check", checkSchema, "POST", { draft });
+  }
+
+  zone(lon: number, lat: number) {
+    const query = new URLSearchParams({ lon: String(lon), lat: String(lat) });
+    return this.request(`/feasibility/zone-quick-check?${query}`, zoneSchema);
+  }
+
+  prepare(draft: Draft, request_id: string) {
+    return this.request("/feasibility/preparations", preparationSchema, "POST", { draft, request_id });
+  }
+
+  async preparationByRequest(requestId: string) {
+    try {
+      return await this.request(
+        `/feasibility/preparations/by-request/${encodeURIComponent(requestId)}`, preparationSchema,
+      );
+    } catch (error) {
+      if (error instanceof EngineError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
+  release(preparationId: string) {
+    return this.request(
+      `/feasibility/preparations/${encodeURIComponent(preparationId)}`, preparationSchema, "DELETE",
+    );
+  }
+
+  launch(preparationId: string, input_fingerprint: string) {
+    return this.request(
+      `/feasibility/preparations/${encodeURIComponent(preparationId)}/run`,
+      launchSchema, "POST", { input_fingerprint, include_presentation: true },
+    );
+  }
+
+  run(runId: string) {
+    return this.request(`/feasibility/runs/${encodeURIComponent(runId)}`, runSchema);
+  }
+
+  activity(runId: string) {
+    return this.request(`/feasibility/runs/${encodeURIComponent(runId)}/activity`, activitySchema);
+  }
+
+  cancel(runId: string) {
+    return this.request(`/feasibility/runs/${encodeURIComponent(runId)}/cancel`, runSchema, "POST");
+  }
+
+  scenarios(projectId: number) {
+    return this.request(`/feasibility/projects/${projectId}/scenarios`, scenariosSchema);
+  }
+
+  async healthy(): Promise<boolean> {
+    const result = await fetch(new URL("/healthz", this.origin), {
+      signal: AbortSignal.timeout(2_000), redirect: "error",
+    }).catch(() => undefined);
+    await result?.body?.cancel().catch(() => undefined);
+    return result?.ok ?? false;
+  }
+}

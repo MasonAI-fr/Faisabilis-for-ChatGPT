@@ -1,0 +1,209 @@
+import { createHash, randomUUID } from "node:crypto";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { PlotCheckStatus, RunStatus } from "../src/shared/contracts.js";
+import type { Draft } from "../src/server/engine.js";
+
+const freeCancelSeconds = 120;
+
+type FakeRun = {
+  run_uuid: string;
+  project_id: number;
+  status: RunStatus;
+  current_step: string;
+  progress_pct: number;
+  created_at: string;
+  updated_at: string;
+  cancellable_until: string;
+  completed_at?: string;
+  cancelled_at?: string;
+};
+
+type FakePreparation = {
+  preparation_id: string;
+  status: "ready" | "released" | "expired" | "consumed";
+  credits_required: number;
+  free_cancel_seconds: number;
+  input_fingerprint: string;
+  expires_at: string;
+  preview: { site_resolution: { parcels: Array<{ id: string }> } };
+  run?: FakeRun;
+};
+
+async function body(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  for await (const bytes of request) chunks.push(Buffer.from(bytes));
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+}
+
+function json(response: ServerResponse, status: number, data: unknown): void {
+  response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
+}
+
+export function createFakeEngine(now = Date.now) {
+  const state = {
+    plotStatus: "studyable" as PlotCheckStatus,
+    quoteCredits: 5,
+    preparationCredits: 5,
+    preparationParcelId: undefined as string | undefined,
+    timeoutAfterRun: false,
+    timeoutAfterPreparation: false,
+    prepareCalls: 0,
+    recoverCalls: 0,
+    runCalls: 0,
+    cancelCalls: 0,
+    releases: 0,
+    drafts: [] as Draft[],
+    preparations: new Map<string, FakePreparation>(),
+    runs: new Map<string, FakeRun>(),
+    optionPowers: [9, 16] as Array<number | null>,
+  };
+
+  function preparationStatus(preparation: FakePreparation) {
+    if (preparation.status === "ready" && now() >= Date.parse(preparation.expires_at)) {
+      preparation.status = "expired";
+    }
+    return preparation.status;
+  }
+
+  const http = createServer(async (request, response) => {
+    const path = (request.url ?? "").split("?")[0];
+    if (!path) return json(response, 404, { detail: "Unknown endpoint" });
+    try {
+      if (path === "/healthz" && request.method === "GET") return json(response, 200, { status: "ok" });
+      if (path === "/feasibility/zone-quick-check" && request.method === "GET") {
+        return json(response, 200, {
+          zone: "UX-test", description: "Secteur d’activité (exemple fictif)", authoritative: false,
+          zones: [{ zone: "UX-test", document: "synthetic-plan.pdf" }],
+        });
+      }
+      if (path === "/feasibility/plot-check" && request.method === "POST") {
+        const { draft } = await body(request) as { draft: Draft };
+        state.drafts.push(draft);
+        return json(response, 200, {
+          status: state.plotStatus,
+          ...(state.plotStatus === "studyable" && {
+            credits_required: state.quoteCredits, parcel_ids: [draft.site_input.parcel_id],
+          }),
+        });
+      }
+      if (path === "/feasibility/preparations" && request.method === "POST") {
+        state.prepareCalls++;
+        const { draft, request_id } = await body(request) as { draft: Draft; request_id: string };
+        state.drafts.push(draft);
+        const fingerprint = createHash("sha256").update(JSON.stringify(draft)).digest("hex");
+        let preparation = state.preparations.get(request_id);
+        if (preparation) {
+          if (preparation.input_fingerprint !== fingerprint) {
+            return json(response, 409, { detail: { code: "preparation_request_conflict" } });
+          }
+          preparationStatus(preparation);
+        } else {
+          preparation = {
+            preparation_id: randomUUID().replaceAll("-", ""), status: "ready",
+            input_fingerprint: fingerprint, credits_required: state.preparationCredits, free_cancel_seconds: freeCancelSeconds,
+            expires_at: new Date(now() + 20 * 60_000).toISOString(),
+            preview: { site_resolution: { parcels: [{ id: state.preparationParcelId ?? draft.site_input.parcel_id }] } },
+          };
+          state.preparations.set(request_id, preparation);
+        }
+        if (state.timeoutAfterPreparation) {
+          state.timeoutAfterPreparation = false;
+          return;
+        }
+        return json(response, 200, preparation);
+      }
+      const byRequest = /^\/feasibility\/preparations\/by-request\/([^/]+)$/.exec(path);
+      if (byRequest?.[1] && request.method === "GET") {
+        state.recoverCalls++;
+        const preparation = state.preparations.get(byRequest[1]);
+        if (!preparation) return json(response, 404, { detail: "Préparation introuvable" });
+        preparationStatus(preparation);
+        return json(response, 200, preparation);
+      }
+      const prepRoute = /^\/feasibility\/preparations\/([a-f0-9]{32})(\/run)?$/.exec(path);
+      if (prepRoute?.[1]) {
+        const preparation = [...state.preparations.values()].find((entry) => entry.preparation_id === prepRoute[1]);
+        if (!preparation) return json(response, 404, { detail: { code: "preparation_not_found" } });
+        const status = preparationStatus(preparation);
+        if (!prepRoute[2] && request.method === "DELETE") {
+          if (status === "ready") {
+            preparation.status = "released";
+            state.releases++;
+          }
+          return json(response, 200, preparation);
+        }
+        if (prepRoute[2] && request.method === "POST") {
+          state.runCalls++;
+          const { input_fingerprint, include_presentation } = await body(request) as {
+            input_fingerprint: string; include_presentation: boolean;
+          };
+          if (input_fingerprint !== preparation.input_fingerprint || include_presentation !== true) {
+            return json(response, 409, { detail: { code: "preparation_input_changed" } });
+          }
+          if (status !== "ready" && status !== "consumed") {
+            return json(response, 409, { detail: { code: "preparation_expired" } });
+          }
+          if (!preparation.run) {
+            const started = new Date(now()).toISOString().slice(0, -1);
+            const run: FakeRun = {
+              run_uuid: randomUUID().replaceAll("-", ""), project_id: state.runs.size + 101,
+              status: "queued", current_step: "queued", progress_pct: 0,
+              created_at: started, updated_at: started,
+              cancellable_until: new Date(now() + freeCancelSeconds * 1_000).toISOString(),
+            };
+            state.runs.set(run.run_uuid, run);
+            preparation.run = run;
+            preparation.status = "consumed";
+          }
+          if (state.timeoutAfterRun) {
+            state.timeoutAfterRun = false;
+            return;
+          }
+          return json(response, 202, { project: { id: preparation.run.project_id }, run: preparation.run });
+        }
+      }
+      const runRoute = /^\/feasibility\/runs\/([a-f0-9]{32})(\/activity|\/cancel)?$/.exec(path);
+      if (runRoute?.[1]) {
+        const run = state.runs.get(runRoute[1]);
+        if (!run) return json(response, 404, { detail: "Analyse introuvable" });
+        if (!runRoute[2] && request.method === "GET") return json(response, 200, run);
+        if (runRoute[2] === "/activity" && request.method === "GET") {
+          return json(response, 200, {
+            counters: { pages_lues: 7, sources_officielles: 2 },
+            current_document: { title: "Règlement de la commune fictive" },
+          });
+        }
+        if (runRoute[2] === "/cancel" && request.method === "POST") {
+          state.cancelCalls++;
+          if (["queued", "running"].includes(run.status)) {
+            if (now() > Date.parse(run.cancellable_until)) return json(response, 409, { detail: "Fenêtre de l’essai fermée" });
+            run.updated_at = new Date(now()).toISOString();
+            if (run.status === "queued") {
+              run.status = "cancelled";
+              run.cancelled_at = run.updated_at;
+            } else {
+              run.status = "cancellation_requested";
+            }
+          }
+          return json(response, 200, run);
+        }
+      }
+      if (/^\/feasibility\/projects\/\d+\/scenarios$/.test(path) && request.method === "GET") {
+        return json(response, 200, state.optionPowers.map((power) => ({ metrics: { it_power_mw: power } })));
+      }
+      return json(response, 404, { detail: "Unknown endpoint" });
+    } catch {
+      return json(response, 400, { detail: "Invalid fake engine request" });
+    }
+  });
+  return { http, state };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const port = Number(process.env.FAKE_ENGINE_PORT ?? 8171);
+  createFakeEngine().http.listen(port, "127.0.0.1", () => {
+    console.log(`Synthetic Faisabilis engine is listening on 127.0.0.1:${port}.`);
+  });
+}
