@@ -161,12 +161,12 @@ async function harness(t: TestContext, enableReplay = true) {
   };
 }
 
-async function waitFor(predicate: () => boolean) {
+async function waitFor(predicate: () => boolean | Promise<boolean>) {
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (predicate()) return;
+    if (await predicate()) return;
     await setTimeout(10);
   }
-  assert.ok(predicate(), "the watcher did not deliver the event");
+  assert.ok(await predicate(), "the watcher did not deliver the event");
 }
 
 test("both MCP protocol eras advertise events and list the two webhook schemas on /mcp", async (t) => {
@@ -318,8 +318,10 @@ test("retries keep the same signed event bytes across restart and acknowledged r
 
   const retry = h.received.events[2];
   assert.ok(retry);
-  assert.deepEqual(retry.bytes, original.bytes);
-  assert.equal(retry.headers["webhook-id"], original.headers["webhook-id"]);
+  for (const attempt of h.received.events) {
+    assert.deepEqual(attempt.bytes, original.bytes);
+    assert.equal(attempt.headers["webhook-id"], original.headers["webhook-id"]);
+  }
   assert.notEqual(retry.headers["webhook-timestamp"], original.headers["webhook-timestamp"]);
   assert.notEqual(retry.headers["webhook-signature"], original.headers["webhook-signature"]);
   const verifier = new Webhook(h.secret);
@@ -338,6 +340,39 @@ test("retries keep the same signed event bytes across restart and acknowledged r
   assert.equal(h.read("SELECT event_id FROM events").length, 1);
   assert.equal(h.read("SELECT attempt FROM deliveries").length, 3);
   assert.equal(h.received.events.length, 3);
+
+  const readDeliveryLog = async () => (await h.log()).trim().split("\n").map((line) => JSON.parse(line))
+    .filter(({ type }) => type === "event_delivery");
+  await waitFor(async () => (await readDeliveryLog()).length === 3);
+  const attempts = (await readDeliveryLog()).map(({ timestamp: _timestamp, ...entry }) => entry);
+  assert.deepEqual(attempts, [503, null, 204].map((http_status, index) => ({
+    type: "event_delivery", event_name: "study.completed", run_id: runId, event_id: first.eventId,
+    attempt: index + 1, http_status,
+  })));
+  const log = await h.log();
+  assert.equal(log.includes(h.secret), false);
+  assert.equal(log.includes(original.bytes.toString()), false);
+});
+
+test("subscribing after completion delivers the same event before and after the watcher has stored it", async (t) => {
+  const h = await harness(t);
+  const runId = h.seedRun("completed");
+  assert.equal(h.read("SELECT event_id FROM events").length, 0);
+
+  assert.ok((await h.rpc("events/subscribe", h.params(runId))).result);
+  await waitFor(() => h.read("SELECT event_id FROM deliveries WHERE result = 'delivered'").length === 1);
+  assert.ok((await h.rpc("events/subscribe", h.params(runId, "study.completed", `${publicCallback}/later`))).result);
+  await waitFor(() => h.read("SELECT event_id FROM deliveries WHERE result = 'delivered'").length === 2);
+
+  const [first, late] = h.received.events;
+  assert.ok(first && late);
+  assert.deepEqual(late.bytes, first.bytes);
+  assert.equal(late.headers["webhook-id"], first.headers["webhook-id"]);
+  const payload = new Webhook(h.secret).verify(late.bytes, late.headers) as { name: string; data: { run_id: string; status: string } };
+  assert.equal(payload.name, "study.completed");
+  assert.equal(payload.data.run_id, runId);
+  assert.equal(payload.data.status, "completed");
+  assert.equal(h.read("SELECT event_id FROM events").length, 1);
 });
 
 test("late run-specific subscribers receive only the matching terminal event", async (t) => {

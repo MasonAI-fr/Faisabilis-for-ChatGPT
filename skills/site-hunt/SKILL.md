@@ -7,9 +7,11 @@ Faisabilis studies what can be built on plots in France. In ChatGPT today, the a
 
 ## Screen the sites
 
-Call `check_plot` for each site. Ask for the full cadastral ID or the commune, section and parcel number when needed. Present the area, aerial photo, indicative zone and price in credits. Treat the zone as a screening hint and use the study to establish what planning rules allow.
+Call `check_plot` for each site. Ask for the full cadastral ID or the commune, section and parcel number when needed. Present the area, aerial photo, indicative zone, quoted price and credit balance. Treat the zone as a screening hint and use the study to establish what planning rules allow.
 
-If `already_studied` is present, share its status and reuse its study and run IDs for the same plot and programme. Use `get_study` for a delivered study. If the user requests monitoring of an active study, subscribe to its events.
+A standard feasibility study costs 1 credit. The standard data center study rate is 3 credits. Always use the price returned by `check_plot` when quoting a specific plot.
+
+If `already_studied` is present, share its status and reuse its study and run IDs for the same plot and programme. Use `get_study` for a delivered study. If the user asks for an update when an active study finishes, subscribe to its events.
 
 ## Spend only what the user approved
 
@@ -19,7 +21,7 @@ Pass the quote ID and approved credits to `launch_study`. If the price or parcel
 
 ## Follow studies when asked
 
-For a hunt that includes following the results, subscribe to `study.completed` and `study.failed` with each run's `run_id`. End the turn after the confirmation and subscriptions. Call `study_status` only when the user asks for progress. If a failure event arrives, tell the user what happened and use its details to explain the available next step.
+For a launch-only request, offer once in one sentence to tell the user in this chat when the study finishes. Use one offer covering all studies launched in the same turn. If the user says yes or already asked for updates, subscribe to `study.completed` and `study.failed` with each run’s `run_id`. Confirm notifications after the requested subscriptions succeed. If setup fails, offer to try again. End the turn. Call `study_status` only when the user asks for progress. If a failure event arrives, tell the user what happened and use its details to explain the available next step.
 
 ## Compare the delivered studies
 

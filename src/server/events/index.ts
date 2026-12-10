@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { join } from "node:path";
 import { ProtocolError, ProtocolErrorCode, type McpServer, type ServerCapabilities } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { engineRunId } from "../../shared/contracts.js";
@@ -16,7 +17,7 @@ const params = { params: z.unknown() };
 export function createEventHandlers(
   config: Config, store: Store, engine: EngineClient, options: { now?: () => number; webhook?: WebhookClient },
 ) {
-  const events = new StudyEvents(store, engine, config.publicUrl, options.now, options.webhook);
+  const events = new StudyEvents(store, engine, config.publicUrl, join(config.dataDir, "server.log"), options.now, options.webhook);
 
   return {
     register(server: McpServer, principal: string): void {

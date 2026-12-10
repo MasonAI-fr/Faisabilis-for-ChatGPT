@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { EngineError, type EngineClient } from "../engine.js";
+import { logEventDelivery } from "../mcp-log.js";
 import type { EventSubscription, StoredEvent, Store } from "../store.js";
 import { eventArguments, eventName, subscriptionId } from "./definitions.js";
 import { buildTerminalEvent } from "./study.js";
@@ -40,6 +41,7 @@ export class StudyEvents {
     private readonly store: Store,
     private readonly engine: EngineClient,
     private readonly publicUrl: URL,
+    private readonly logPath: string,
     private readonly now = Date.now,
     private readonly webhook = new WebhookClient(undefined, undefined, now),
   ) {}
@@ -162,7 +164,11 @@ export class StudyEvents {
       } catch (error) {
         retryable = error instanceof CallbackError && error.retryable;
       }
-      return !this.stopped && this.store.finishDelivery(job, this.now(), status, retryable);
+      try {
+        return !this.stopped && this.store.finishDelivery(job, this.now(), status, retryable);
+      } finally {
+        await logEventDelivery(this.logPath, job, status);
+      }
     }));
     return results.filter(Boolean).length;
   }

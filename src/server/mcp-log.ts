@@ -1,6 +1,7 @@
 import { appendFile } from "node:fs/promises";
 import { DEFAULT_MAX_REQUEST_BODY_SIZE } from "@modelcontextprotocol/server";
 import { callbackErrorReasons } from "./events/webhook.js";
+import type { ClaimedDelivery } from "./store.js";
 
 const methods = new Set([
   "initialize", "notifications/initialized", "notifications/cancelled", "notifications/progress", "ping", "server/discover",
@@ -13,6 +14,23 @@ const maxEventResponseBytes = 256 * 1024;
 const maxBatchSize = 100;
 
 type Call = { method: string; id?: string | number };
+
+function appendLog(path: string, entries: object[]): Promise<void> {
+  return appendFile(path, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n", { mode: 0o600 });
+}
+
+export async function logEventDelivery(
+  path: string, { name, run_id, event_id, attempt }: Pick<ClaimedDelivery, "name" | "run_id" | "event_id" | "attempt">,
+  status: number | null,
+): Promise<void> {
+  try {
+    await appendLog(path, [{
+      timestamp: new Date().toISOString(), type: "event_delivery", event_name: name, run_id, event_id, attempt, http_status: status,
+    }]);
+  } catch {
+    console.error("Faisabilis could not write the event delivery log.");
+  }
+}
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -109,11 +127,11 @@ export async function logMcpRequest(
     try {
       const calls = await received;
       const replies = response && calls.some(({ method }) => method.startsWith("events/")) ? await eventReplies(response) : [];
-      const lines = calls.map((call) => JSON.stringify({
+      const entries = calls.map((call) => ({
         timestamp, method: call.method, http_status: response?.status ?? 500,
         ...(call.method.startsWith("events/") && eventOutcome(call, replies, response)),
       }));
-      await appendFile(path, lines.join("\n") + "\n", { mode: 0o600 });
+      await appendLog(path, entries);
     } catch {
       console.error("Faisabilis could not write the MCP request log.");
     }

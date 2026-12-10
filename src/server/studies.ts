@@ -13,7 +13,11 @@ import { Geography } from "./geography.js";
 import { localDay, Store, type AttemptOutcome, type Quote, type StoredStudy } from "./store.js";
 
 const quoteTtlMs = 30 * 60_000;
-const launchNext = "Confirm once and end the turn for a launch-only request. If the user requested monitoring, subscribe to study.completed and study.failed for this run_id. Call study_status only when the user asks for progress. Do not poll or search the web.";
+const launchNext = [
+  "Confirm the launch once. For a launch-only request, offer once in one sentence. Ask ‘Would you like me to tell you in this chat when the study finishes?’",
+  "If the user says yes or asks for an update, subscribe to study.completed and study.failed for this run_id. Confirm the notification after both subscriptions succeed.",
+  "If setup fails, offer to try again. End the turn. Call study_status only when the user asks for progress. Do not poll or search the web.",
+].join(" ");
 const checkStatusText: Record<PlotCheckStatus, string> = {
   studyable: "A study is available.",
   contact: "Contact Faisabilis for a study covering this many planning zones.",
@@ -180,9 +184,12 @@ export class Studies {
     const insufficient = credits !== null && balance && !balance.unlimited_credits && balance.available_credits < credits;
     const text = [
       `${parcel.commune} · ${section} ${number}${parcel.area !== undefined ? ` · ${parcel.area} m²` : ""}${plot.zone ? ` · zone ${plot.zone.label}` : ""}.`,
-      credits === null ? checkStatusText[priced.status] : `A new study costs ${creditAmount(credits)} and takes about one hour.`,
+      credits === null ? checkStatusText[priced.status] : `A new data center study on this plot costs ${creditAmount(credits)} and takes about one hour.`,
       balance ? creditBalanceText(balance) : "The Faisabilis credit balance is temporarily unavailable.",
       ...(insufficient ? ["The available balance does not cover a new study for this plot."] : []),
+      ...(credits !== null
+        ? ["A standard feasibility study costs 1 credit. The standard data center study rate is 3 credits."]
+        : []),
       ...(already_studied
         ? [`A study for this plot and programme was already launched today. Its status is ${already_studied.status.replaceAll("_", " ")}. Launching again returns the same study at no extra charge.`]
         : []),

@@ -183,9 +183,11 @@ test("MCP exposes the registered tools and sends workflow instructions on initia
   }) as { instructions?: string; capabilities: { experimental?: Record<string, unknown> } };
   const instructions = initialization.instructions?.slice(0, 512) ?? "";
   for (const clause of [
-    /what can be built on a plot in France/, /data center study is available in ChatGPT today/,
-    /check_plot/, /Only a study can say what is allowed/, /document and page/, /plot and price/, /approval for each launch_study/,
-    /For monitoring requests, subscribe to study\.completed and study\.failed for the run_id/, /confirm once/, /End the turn/,
+    /Faisabilis studies data center sites in France/,
+    /check_plot/, /Only a study can say what is allowed/, /document and page/, /Get approval for plot and price before each launch_study/,
+    /For launch only, offer once in one sentence to tell them here when it ends/,
+    /On yes or request, subscribe to study\.completed and study\.failed for the run_id/, /Confirm once/, /End the turn/,
+    /Never describe alerts as unavailable/,
     /study_status only when asked/, /Do not poll or search the web/,
   ]) {
     assert.match(instructions, clause);
@@ -316,6 +318,7 @@ test("credits and check_plot report the engine balance and distinguish insuffici
   assert.ok(text?.type === "text");
   assert.match(text.text, /costs 5 credits.*2 credits available and 7 credits reserved/);
   assert.match(text.text, /balance does not cover a new study/);
+  assert.match(text.text, /standard feasibility study costs 1 credit.*standard data center study rate is 3 credits/);
 
   h.fake.billing.unlimited_credits = true;
   const unlimited = { ...balance, unlimited_credits: true };
@@ -405,7 +408,7 @@ test("three concurrent approved calls and a fresh equivalent quote share exactly
   assert.equal(h.fake.billing.available_credits, 95);
 });
 
-test("a paid launch returns one confirmation with the price, cancellation deadline and expected duration", async (t) => {
+test("a paid launch returns one confirmation and an offer to notify the user in this chat", async (t) => {
   const h = await harness(t);
   const quote = await h.check();
   const reply = await h.call("launch_study", { quote_id: quote.quote_id, approved_credits: 5 });
@@ -417,8 +420,11 @@ test("a paid launch returns one confirmation with the price, cancellation deadli
   assert.match(message.text, /The price is 5 credits/);
   assert.match(message.text, /The free cancellation deadline is .+ UTC/);
   assert.match(message.text, /about one hour/);
-  assert.match(message.text, /If the user requested monitoring, subscribe to study\.completed and study\.failed for this run_id/);
-  assert.match(launch.next, /end the turn.*study_status only when the user asks/);
+  const offer = /Would you like me to tell you in this chat when the study finishes\?/g;
+  assert.equal([...message.text.matchAll(offer)].length, 1);
+  assert.match(message.text, /If the user says yes or asks for an update, subscribe to study\.completed and study\.failed for this run_id/);
+  assert.doesNotMatch(message.text, /alerts are unavailable/i);
+  assert.match(launch.next, /End the turn.*study_status only when the user asks/);
 });
 
 test("a lost launch response recovers the same run from SQLite after a restart", async (t) => {

@@ -12,11 +12,14 @@ import { registerStudySettings } from "./settings.js";
 import type { Studies } from "./studies.js";
 
 export const instructions = [
-  "Faisabilis studies what can be built on a plot in France. The data center study is available in ChatGPT today.",
-  "Use check_plot first. Only a study can say what is allowed. Cite the document and page.",
-  "Show the plot and price. Get approval for each launch_study.",
-  "After launch, confirm once with price, free cancellation deadline and duration. For monitoring requests, subscribe to study.completed and study.failed for the run_id. End the turn.",
+  "Faisabilis studies data center sites in France.",
+  "Use check_plot first. Only a study can say what is allowed. Cite document and page.",
+  "Get approval for plot and price before each launch_study.",
+  "Confirm once. For launch only, offer once in one sentence to tell them here when it ends.",
+  "On yes or request, subscribe to study.completed and study.failed for the run_id.",
+  "If setup fails, offer to retry. Never describe alerts as unavailable. End the turn.",
   "Call study_status only when asked. Do not poll or search the web.",
+  "Give the price, free cancellation deadline and typical duration. Use the offer ‘Would you like me to tell you in this chat when the study finishes?’ Subscribe immediately if the user already asked for an update. Confirm the notification after both subscriptions succeed.",
   "Reuse a matching study reported by already_studied. Honor any study cap set by the user or in plugin settings.",
   "When a study finishes, read summary, rules and power with get_study. Compare outcomes, estimated IT power, connection voltage, grid connection and the decisive rule.",
   "When a site has no capacity, offer a plot from alternatives and a draft from operator_request. Use figures from tool results.",
