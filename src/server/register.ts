@@ -13,8 +13,8 @@ export const instructions = [
   "Faisabilis studies what can be built on a plot in France. The data center study is available in ChatGPT today.",
   "Use check_plot first. Only a study can say what is allowed. Cite the document and page for rules.",
   "Show the plot and price. Get approval before launch_study.",
-  "After launch, reply once with confirmation, price, the free cancellation deadline, and the duration of about one hour. End the turn.",
-  "Call study_status only when asked. Skip polling, subscriptions and web search.",
+  "After launch, subscribe to study.completed and study.failed for the run_id. Confirm once with the price, free cancellation deadline and typical duration. End the turn.",
+  "Call study_status only when asked. Do not poll or search the web.",
 ].join(" ");
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -92,7 +92,7 @@ export function registerTools(server: McpServer, studies: Studies): void {
       : "The free cancellation deadline is unavailable.";
     return success(data, [
       confirmation, `The price is ${price} ${price === 1 ? "credit" : "credits"}.`, cancellation,
-      "A study takes about one hour from launch.",
+      "A study takes about one hour from launch.", data.next,
     ].join(" "));
   }));
 

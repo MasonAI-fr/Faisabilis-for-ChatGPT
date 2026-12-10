@@ -1,6 +1,6 @@
 {
   "name": "faisabilis-for-chatgpt",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,11 +16,13 @@
     "test": "pnpm build:aerial && tsx --test test/*.test.ts",
     "smoke:engine": "tsx scripts/smoke-engine.ts",
     "fake-engine": "tsx scripts/fake-engine.ts",
+    "events:receiver": "tsx scripts/receive-events.ts",
     "package": "node scripts/package-plugin.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.5.0",
     "@openai/mcp-extensions": "^0.2.1",
+    "standardwebhooks": "^1.4.2",
     "zod": "^4.4.3"
   },
   "devDependencies": {

@@ -161,7 +161,8 @@ test("MCP exposes the five tools and sends workflow instructions on initialize",
   for (const clause of [
     /what can be built on a plot in France/, /data center study is available in ChatGPT today/,
     /check_plot/, /Only a study can say what is allowed/, /document and page/, /plot and price/, /approval/,
-    /reply once/, /End the turn/, /study_status only when asked/, /Skip polling, subscriptions and web search/,
+    /subscribe to study\.completed and study\.failed for the run_id/, /Confirm once/, /End the turn/,
+    /study_status only when asked/, /Do not poll or search the web/,
   ]) {
     assert.match(instructions, clause);
   }
@@ -293,6 +294,7 @@ test("a paid launch returns one confirmation with the price, cancellation deadli
   assert.match(message.text, /The price is 5 credits/);
   assert.match(message.text, /The free cancellation deadline is .+ UTC/);
   assert.match(message.text, /about one hour/);
+  assert.match(message.text, /Subscribe to study\.completed and study\.failed for this run_id/);
   assert.match(launch.next, /end the turn.*study_status only when the user asks/);
 });
 

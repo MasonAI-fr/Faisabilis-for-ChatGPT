@@ -12,7 +12,7 @@ import { Geography } from "./geography.js";
 import { localDay, Store, type AttemptOutcome, type Quote, type StoredStudy } from "./store.js";
 
 const quoteTtlMs = 30 * 60_000;
-const launchNext = "Reply with one confirmation and end the turn. Call study_status only when the user asks for progress.";
+const launchNext = "Subscribe to study.completed and study.failed for this run_id. Confirm once and end the turn. Call study_status only when the user asks for progress. Do not poll or search the web.";
 const checkStatusText: Record<PlotCheckStatus, string> = {
   studyable: "A study is available.",
   contact: "Contact Faisabilis for a study covering this many planning zones.",

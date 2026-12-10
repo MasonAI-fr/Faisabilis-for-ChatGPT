@@ -18,6 +18,8 @@ type FakeRun = {
   cancellable_until: string;
   completed_at?: string;
   cancelled_at?: string;
+  failed_at?: string;
+  error_message?: string;
 };
 
 type FakePreparation = {
@@ -198,7 +200,19 @@ export function createFakeEngine(now = Date.now) {
         }
       }
       if (/^\/feasibility\/projects\/\d+\/scenarios$/.test(path) && request.method === "GET") {
-        return json(response, 200, state.optionPowers.map((power) => ({ metrics: { it_power_mw: power } })));
+        return json(response, 200, state.optionPowers.map((power, index) => ({
+          id: index + 1, name: `Option de test ${index + 1}`,
+          metrics: { it_power_mw: power, total_power_mw: index === 0 ? 14 : 24, connection_voltage_kv: 20 },
+        })));
+      }
+      const assets = /^\/feasibility\/projects\/(\d+)\/assets$/.exec(path);
+      if (assets?.[1] && request.method === "GET") {
+        const id = Number(assets[1]);
+        return json(response, 200, [{ id, kind: "report_pdf", download_url: `/downloads/assets/${id}` }]);
+      }
+      if (/^\/downloads\/assets\/\d+$/.test(path) && (request.method === "GET" || request.method === "HEAD")) {
+        response.writeHead(200, { "Content-Type": "application/pdf" }).end("%PDF-1.4\n% Synthetic report\n%%EOF\n");
+        return;
       }
       return json(response, 404, { detail: "Unknown endpoint" });
     } catch {

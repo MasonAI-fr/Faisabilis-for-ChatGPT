@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Plot, PlotCheckStatus, RunStatus, Study } from "../shared/contracts.js";
 import type { Draft, Run } from "./engine.js";
+import type { StudyEventName } from "./events/definitions.js";
 
 export type Quote = {
   quote_id: string;
@@ -25,6 +26,37 @@ export type StoredStudy = {
 };
 
 type LaunchedStudy = StoredStudy & Study & { finished_at: string | null };
+
+export type EventSubscription = {
+  id: string;
+  principal: string;
+  url: string;
+  name: StudyEventName;
+  run_id: string | null;
+  secret: string;
+  expires_at: number;
+};
+
+export type StoredEvent = {
+  event_id: string;
+  run_id: string;
+  name: StudyEventName;
+  body: Uint8Array;
+  report_asset_id: number | null;
+};
+
+type DeliveryAttempt = { event_id: string; subscription_id: string; attempt: number };
+
+export type ClaimedDelivery = DeliveryAttempt & Pick<EventSubscription, "url" | "secret"> & {
+  body: Uint8Array;
+  previous_secret: string | null;
+  rotation_until: number | null;
+};
+
+const maxDeliveryAttempts = 5;
+const deliveryLeaseMs = 30_000;
+const retryBaseMs = 15_000;
+const secretRotationMs = 5 * 60_000;
 
 export type AttemptOutcome =
   | "refused_input" | "refused_quote" | "refused_price" | "refused_limit" | "refused_changed"
@@ -95,6 +127,50 @@ export class Store {
 
       CREATE INDEX IF NOT EXISTS studies_scope ON studies(scope_key, day);
       CREATE INDEX IF NOT EXISTS study_attempts ON launch_attempts(study_key);
+
+      CREATE TABLE IF NOT EXISTS subscriptions (
+        id TEXT PRIMARY KEY,
+        principal TEXT NOT NULL,
+        url TEXT NOT NULL,
+        name TEXT NOT NULL,
+        run_id TEXT REFERENCES studies(run_id),
+        secret TEXT NOT NULL,
+        previous_secret TEXT,
+        rotation_until INTEGER,
+        expires_at INTEGER NOT NULL,
+        active INTEGER NOT NULL DEFAULT 1
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS events (
+        event_id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL UNIQUE REFERENCES studies(run_id),
+        name TEXT NOT NULL,
+        body BLOB NOT NULL,
+        report_asset_id INTEGER
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS event_queue (
+        event_id TEXT NOT NULL REFERENCES events(event_id),
+        subscription_id TEXT NOT NULL REFERENCES subscriptions(id),
+        state TEXT NOT NULL DEFAULT 'queued',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        ready_at INTEGER NOT NULL,
+        PRIMARY KEY (event_id, subscription_id)
+      ) STRICT;
+
+      CREATE TABLE IF NOT EXISTS deliveries (
+        event_id TEXT NOT NULL,
+        subscription_id TEXT NOT NULL,
+        attempt INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        finished_at INTEGER,
+        http_status INTEGER,
+        result TEXT,
+        PRIMARY KEY (event_id, subscription_id, attempt),
+        FOREIGN KEY (event_id, subscription_id) REFERENCES event_queue(event_id, subscription_id)
+      ) STRICT;
+
+      CREATE INDEX IF NOT EXISTS event_queue_ready ON event_queue(state, ready_at);
     `);
   }
 
@@ -151,6 +227,133 @@ export class Store {
   launchedStudies(): LaunchedStudy[] {
     return this.db.prepare("SELECT * FROM studies WHERE run_id IS NOT NULL ORDER BY launched_at DESC, rowid DESC")
       .all() as LaunchedStudy[];
+  }
+
+  studiesWithoutEvents(): LaunchedStudy[] {
+    return this.db.prepare(`
+      SELECT studies.* FROM studies WHERE run_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM events WHERE events.run_id = studies.run_id)
+    `).all() as LaunchedStudy[];
+  }
+
+  saveSubscription(subscription: EventSubscription, now: number): void {
+    this.transaction(() => {
+      this.db.prepare(`
+        INSERT INTO subscriptions (id, principal, url, name, run_id, secret, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET active = 1, expires_at = excluded.expires_at, secret = excluded.secret,
+          previous_secret = CASE WHEN subscriptions.secret <> excluded.secret
+            THEN subscriptions.secret ELSE subscriptions.previous_secret END,
+          rotation_until = CASE WHEN subscriptions.secret <> excluded.secret
+            THEN ? ELSE subscriptions.rotation_until END
+      `).run(subscription.id, subscription.principal, subscription.url, subscription.name, subscription.run_id,
+        subscription.secret, subscription.expires_at, now + secretRotationMs);
+
+      if (subscription.run_id !== null) {
+        this.db.prepare(`
+          INSERT OR IGNORE INTO event_queue (event_id, subscription_id, ready_at)
+          SELECT event_id, ?, ? FROM events WHERE run_id = ? AND name = ?
+        `).run(subscription.id, now, subscription.run_id, subscription.name);
+      }
+    });
+  }
+
+  deactivateSubscription(id: string, principal: string): void {
+    this.db.prepare("UPDATE subscriptions SET active = 0 WHERE id = ? AND principal = ?").run(id, principal);
+  }
+
+  eventForRun(runId: string): StoredEvent | undefined {
+    return this.db.prepare("SELECT * FROM events WHERE run_id = ?").get(runId) as StoredEvent | undefined;
+  }
+
+  recordEvent(event: StoredEvent, now: number): StoredEvent {
+    return this.transaction(() => {
+      const inserted = this.db.prepare(`
+        INSERT INTO events (event_id, run_id, name, body, report_asset_id) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(run_id) DO NOTHING
+      `).run(event.event_id, event.run_id, event.name, event.body, event.report_asset_id);
+      if (inserted.changes === 0) return this.eventForRun(event.run_id)!;
+
+      this.db.prepare(`
+        INSERT INTO event_queue (event_id, subscription_id, ready_at)
+        SELECT ?, id, ? FROM subscriptions WHERE name = ? AND active = 1 AND expires_at > ?
+          AND (run_id = ? OR run_id IS NULL)
+      `).run(event.event_id, now, event.name, now, event.run_id);
+      return event;
+    });
+  }
+
+  eventReportAsset(eventId: string): number | null {
+    const row = this.db.prepare("SELECT report_asset_id FROM events WHERE event_id = ?").get(eventId);
+    return typeof row?.report_asset_id === "number" ? row.report_asset_id : null;
+  }
+
+  claimDeliveries(now: number, eventId?: string): ClaimedDelivery[] {
+    return this.transaction(() => {
+      this.db.prepare(`
+        UPDATE subscriptions SET previous_secret = NULL, rotation_until = NULL WHERE rotation_until <= ?
+      `).run(now);
+
+      // A crash can leave a request with no recorded response. Count that attempt and retry with the stored body.
+      const expired = this.db.prepare(`
+        SELECT event_id, subscription_id, attempts AS attempt FROM event_queue
+        WHERE state = 'sending' AND ready_at <= ?
+      `).all(now) as DeliveryAttempt[];
+      for (const attempt of expired) this.settleDelivery(attempt, now, null, true, true);
+
+      const jobs = this.db.prepare(`
+        SELECT q.event_id, q.subscription_id, q.attempts + 1 AS attempt, e.body,
+          s.url, s.secret, s.previous_secret, s.rotation_until
+        FROM event_queue q JOIN subscriptions s ON s.id = q.subscription_id JOIN events e USING (event_id)
+        WHERE q.state = 'queued' AND q.ready_at <= ? AND s.active = 1 AND s.expires_at > ?
+          AND (? IS NULL OR q.event_id = ?)
+      `).all(now, now, eventId ?? null, eventId ?? null) as ClaimedDelivery[];
+
+      const claim = this.db.prepare(`
+        UPDATE event_queue SET state = 'sending', attempts = ?, ready_at = ? WHERE event_id = ? AND subscription_id = ?
+      `);
+      const start = this.db.prepare(`
+        INSERT INTO deliveries (event_id, subscription_id, attempt, started_at) VALUES (?, ?, ?, ?)
+      `);
+      for (const job of jobs) {
+        claim.run(job.attempt, now + deliveryLeaseMs, job.event_id, job.subscription_id);
+        start.run(job.event_id, job.subscription_id, job.attempt, now);
+      }
+      return jobs;
+    });
+  }
+
+  finishDelivery(job: DeliveryAttempt, now: number, status: number | null, retryable: boolean): boolean {
+    return this.transaction(() => this.settleDelivery(job, now, status, retryable));
+  }
+
+  private settleDelivery(job: DeliveryAttempt, now: number, status: number | null, retryable: boolean, interrupted = false): boolean {
+    const delivered = status !== null && status >= 200 && status < 300;
+    const retry = retryable && job.attempt < maxDeliveryAttempts;
+    const state = delivered ? "delivered" : retry ? "queued" : "failed";
+    const readyAt = retry ? now + retryBaseMs * 2 ** (job.attempt - 1) : now;
+    const update = this.db.prepare(`
+      UPDATE event_queue SET state = ?, ready_at = ?
+      WHERE event_id = ? AND subscription_id = ? AND attempts = ? AND state = 'sending'
+    `).run(state, readyAt, job.event_id, job.subscription_id, job.attempt);
+    if (update.changes === 0) return false;
+
+    const result = interrupted ? "interrupted" : retry ? "retry" : state;
+    this.db.prepare(`
+      UPDATE deliveries SET finished_at = ?, http_status = ?, result = ?
+      WHERE event_id = ? AND subscription_id = ? AND attempt = ?
+    `).run(now, status, result, job.event_id, job.subscription_id, job.attempt);
+    if (status === 410) this.db.prepare("UPDATE subscriptions SET active = 0 WHERE id = ?").run(job.subscription_id);
+    return delivered;
+  }
+
+  eventDeliveryCounts(eventId: string, now: number): { delivered: number; pending: number; failed: number } {
+    const row = this.db.prepare(`
+      SELECT count(*) FILTER (WHERE q.state = 'delivered') AS delivered,
+        count(*) FILTER (WHERE q.state IN ('queued', 'sending') AND s.active = 1 AND s.expires_at > ?) AS pending,
+        count(*) FILTER (WHERE q.state = 'failed') AS failed
+      FROM event_queue q JOIN subscriptions s ON s.id = q.subscription_id WHERE q.event_id = ?
+    `).get(now, eventId);
+    return { delivered: Number(row?.delivered), pending: Number(row?.pending), failed: Number(row?.failed) };
   }
 
   startAttempt(now: number, quoteId?: string, approved?: number): number {

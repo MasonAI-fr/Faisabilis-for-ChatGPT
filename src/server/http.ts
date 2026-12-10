@@ -9,25 +9,29 @@ import { OpenAIExtensions } from "@openai/mcp-extensions/server";
 import { registerAerialPreview } from "./aerial-preview.js";
 import type { Config } from "./config.js";
 import { EngineClient } from "./engine.js";
+import { createEventHandlers } from "./events/index.js";
+import type { WebhookClient } from "./events/webhook.js";
 import { Geography } from "./geography.js";
 import { instructions, registerTools } from "./register.js";
 import { Store } from "./store.js";
 import { Studies } from "./studies.js";
 
-type Options = { engine?: EngineClient; geography?: Geography; now?: () => number };
+type Options = { engine?: EngineClient; geography?: Geography; now?: () => number; webhook?: WebhookClient };
 const aerialPath = /^\/files\/aerial\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.jpg$/;
 
 export function createFaisabilisServer(config: Config, options: Options = {}) {
   const store = new Store(config.dataDir);
   const engine = options.engine ?? new EngineClient(config.engineUrl);
   const studies = new Studies(config, store, engine, options.geography ?? new Geography(), options.now);
+  const events = createEventHandlers(config, store, engine, options);
   const mcp = createMcpHandler(() => {
-    const server = new McpServer({ name: "faisabilis", title: "Faisabilis", version: "0.1.1" }, {
+    const server = new McpServer({ name: "faisabilis", title: "Faisabilis", version: "0.1.2" }, {
       instructions, logger: {},
     });
     new OpenAIExtensions(server);
     registerAerialPreview(server, config.publicUrl.origin);
     registerTools(server, studies);
+    events.register(server, "demo");
     return server;
   }, { legacy: "stateless", logger: {} });
   const origins = [config.publicUrl.hostname, "chatgpt.com", ...localhostAllowedOrigins()];
@@ -48,6 +52,8 @@ export function createFaisabilisServer(config: Config, options: Options = {}) {
       }
       return response;
     }
+    const eventResponse = await events.route(request, pathname);
+    if (eventResponse) return eventResponse;
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed.", { status: 405, headers: { Allow: "GET, HEAD" } });
     }
@@ -107,5 +113,6 @@ export function createFaisabilisServer(config: Config, options: Options = {}) {
       else outgoing.writeHead(500, { "Content-Type": "text/plain" }).end("Faisabilis could not complete this request.");
     }
   });
+  events.mount(http);
   return { http, store };
 }

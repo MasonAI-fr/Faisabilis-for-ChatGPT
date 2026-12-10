@@ -88,6 +88,7 @@ const runSchema = z.object({
   failed_at: engineTimestamp.nullish(),
   cancelled_at: engineTimestamp.nullish(),
   cancellable_until: engineTimestamp.nullish(),
+  error_message: z.string().nullish(),
 });
 const launchSchema = z.object({
   project: z.object({ id: z.int() }),
@@ -101,10 +102,14 @@ const activitySchema = z.object({
   current_document: z.object({ title: z.string().nullish() }).nullish(),
 });
 const scenariosSchema = z.array(z.object({
+  name: z.string().nullish(),
   metrics: z.object({
     it_power_mw: z.number().nullish(),
+    total_power_mw: z.number().nullish(),
+    connection_voltage_kv: z.number().nullish(),
   }).nullish(),
 }));
+const reportAssetsSchema = z.array(z.object({ id: z.int().positive(), kind: z.string() }));
 
 export type Preparation = z.infer<typeof preparationSchema>;
 export type Run = z.infer<typeof runSchema>;
@@ -205,6 +210,17 @@ export class EngineClient {
 
   scenarios(projectId: number) {
     return this.request(`/feasibility/projects/${projectId}/scenarios`, scenariosSchema);
+  }
+
+  async eventReportAsset(projectId: number): Promise<number | null> {
+    const assets = await this.request(`/feasibility/projects/${projectId}/assets`, reportAssetsSchema);
+    return assets.findLast(({ kind }) => kind === "report_pdf")?.id ?? null;
+  }
+
+  eventReportPdf(assetId: number, method: "GET" | "HEAD") {
+    return fetch(new URL(`/downloads/assets/${assetId}`, this.origin), {
+      method, redirect: "error", signal: AbortSignal.timeout(this.timeoutMs),
+    });
   }
 
   async healthy(): Promise<boolean> {
