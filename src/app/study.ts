@@ -4,15 +4,12 @@ import "@openai/mcp-extensions/app/styles.css";
 import "./styles.css";
 import type { Maquette } from "../shared/maquette.js";
 import type { PanelStudy, ShowStudy, StudyChoice, StudyFile, StudyOption, StudySummary } from "../shared/study-results.js";
-import { roundModelFigure } from "../shared/study-presentation.js";
+import { createBudgetControl, optionContext } from "./budget.js";
+import { announce, element } from "./dom.js";
 import { createViewer } from "./viewer.js";
 
 type ToolResult = Awaited<ReturnType<App["callServerTool"]>>;
 type PanelMeta = { summary?: StudySummary; maquette?: Maquette; files?: StudyFile[]; studies?: StudyChoice[] };
-
-function element<T extends HTMLElement = HTMLElement>(id: string): T {
-  return document.getElementById(id) as T;
-}
 
 const status = element("status");
 const chooser = element("study-list");
@@ -43,10 +40,22 @@ let fallbackUrl: string | undefined;
 let usingFallback = false;
 let active: { summary: StudySummary; scenario?: number } | undefined;
 let requestNumber = 0;
+let pending: { project: number; scenario?: number; fromBudget: boolean } | undefined;
+let contextQueue = Promise.resolve();
+const budget = createBudgetControl(app, openai, (project, scenario) => {
+  if (scenario !== undefined) void select(project, scenario, true);
+  else if (pending?.fromBudget) cancelSelection();
+}, publishContext);
 
-function announce(node: HTMLElement, text: string) {
-  node.textContent = text;
-  node.hidden = !text;
+function publishContext(text: string, data: Record<string, unknown>) {
+  const extension = openai.modelContext;
+  if (!extension && !app.getHostCapabilities()?.updateModelContext) return;
+  contextQueue = contextQueue.then(async () => {
+    const params = { content: [{ type: "text" as const, text }], structuredContent: data };
+    const options = { timeout: 15_000 };
+    if (extension) await extension.update(params, options);
+    else await app.updateModelContext(params, options);
+  }).catch(() => undefined);
 }
 
 function parcelName(id: string): string {
@@ -224,6 +233,7 @@ function renderStudy(summary: StudySummary, scenario: number | undefined, maquet
   else tabPanel.removeAttribute("aria-labelledby");
   const option = summary.options.find(({ scenario_id }) => scenario_id === scenario);
   renderFigures(option);
+  budget.setStudy(summary, scenario);
   renderModel(summary.project_id, maquette, files.find(({ kind, scenario_id }) => kind === "maquette_view_png" && scenario_id === scenario), option);
   return option;
 }
@@ -255,10 +265,22 @@ function toolMessage(result: ToolResult): string {
   return message?.type === "text" ? message.text : "The study could not be opened. Try again shortly.";
 }
 
-async function select(project_id: number, scenario_id?: number) {
-  if (scenario_id !== undefined && active?.summary.project_id === project_id && active.scenario === scenario_id
-    && !tabPanel.hasAttribute("aria-busy")) return;
+function cancelSelection() {
+  requestNumber++;
+  pending = undefined;
+  tabPanel.removeAttribute("aria-busy");
+  announce(optionStatus, "");
+}
+
+async function select(project_id: number, scenario_id?: number, fromBudget = false) {
+  if (pending?.project === project_id && pending.scenario === scenario_id) return;
+  if (scenario_id !== undefined && active?.summary.project_id === project_id && active.scenario === scenario_id) {
+    if (pending) cancelSelection();
+    else announce(optionStatus, "");
+    return;
+  }
   const request = ++requestNumber;
+  pending = { project: project_id, scenario: scenario_id, fromBudget };
   tabPanel.setAttribute("aria-busy", "true");
   const feedback = active ? optionStatus : status;
   announce(feedback, "Loading the study option…");
@@ -271,21 +293,16 @@ async function select(project_id: number, scenario_id?: number) {
       return;
     }
     const option = renderStudy(data.summary, data.scenario_id, (result._meta as PanelMeta | undefined)?.maquette, data.files);
-    if (option) {
-      const { name, scenario_id, it_power_mw, total_power_mw } = option;
-      void openai.modelContext?.update({
-        content: [{ type: "text", text: `Selected ${name} in the Faisabilis study for project ${project_id}.` }],
-        structuredContent: {
-          project_id, scenario_id, option: name,
-          it_power_mw: it_power_mw === undefined ? undefined : roundModelFigure(it_power_mw),
-          total_power_mw: total_power_mw === undefined ? undefined : roundModelFigure(total_power_mw),
-        },
-      }).catch(() => undefined);
+    if (option && !fromBudget && !budget.hasDecision()) {
+      publishContext(`Selected ${option.name} in the Faisabilis study for project ${project_id}.`, { project_id, ...optionContext(option) });
     }
   } catch {
     if (request === requestNumber) announce(feedback, "This option could not be loaded. Try selecting it again.");
   } finally {
-    if (request === requestNumber) tabPanel.removeAttribute("aria-busy");
+    if (request === requestNumber) {
+      pending = undefined;
+      tabPanel.removeAttribute("aria-busy");
+    }
   }
 }
 
@@ -317,8 +334,7 @@ colorPreference.addEventListener("change", updateTheme);
 app.addEventListener("hostcontextchanged", applyHost);
 app.ontoolresult = (result) => {
   clearTimeout(initialResultTimer);
-  requestNumber++;
-  tabPanel.removeAttribute("aria-busy");
+  cancelSelection();
   if (result.isError) {
     announce(status, toolMessage(result));
     return;

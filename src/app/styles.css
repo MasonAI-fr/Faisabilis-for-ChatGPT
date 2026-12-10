@@ -103,6 +103,26 @@ button:focus-visible, summary:focus-visible {
 .figures dd { margin: 1px 0 0; font-size: clamp(17px, 4.3vw, 23px); line-height: 1.18; font-weight: 640; overflow-wrap: anywhere; }
 .figures dd span { font-size: 11px; font-weight: 550; color: var(--study-quiet); white-space: nowrap; }
 
+.power-budget {
+  display: grid;
+  gap: 7px;
+  margin-block: 12px;
+  padding: 10px 11px;
+  border: 1px solid var(--study-stroke);
+  border-radius: 12px;
+}
+.power-budget label { font-weight: 620; }
+.budget-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px; max-width: 15rem; }
+.budget-controls .btn { min-width: 36px; font-size: 17px; }
+.budget-controls input { min-width: 0; appearance: textfield; font-variant-numeric: tabular-nums; }
+.budget-controls input::-webkit-inner-spin-button { appearance: none; }
+.budget-send { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; }
+.budget-send .btn { min-height: 32px; }
+#budget-verdict { overflow-wrap: anywhere; }
+#budget-verdict[data-kind="fits"] { color: var(--study-accent); }
+#budget-verdict[data-kind="over"], #budget-verdict[data-kind="invalid"] { color: var(--study-warning); }
+#budget-send-status { color: var(--study-quiet); font-size: 12px; }
+
 .model { overflow: hidden; border: 1px solid var(--study-stroke); border-radius: 12px; }
 .model-header {
   min-height: 46px;

@@ -27,6 +27,19 @@
       <div id="option-panel" role="tabpanel">
         <p id="option-status" class="panel-status" role="status" hidden></p>
         <dl id="figures" class="figures" aria-label="Key study figures"></dl>
+        <section class="power-budget" aria-labelledby="budget-label">
+          <label id="budget-label" for="budget-value">Power the grid can give this site (MW)</label>
+          <div class="budget-controls">
+            <button id="budget-down" class="btn btn-secondary" type="button" aria-label="Decrease budget by 1 MW" disabled>−</button>
+            <input id="budget-value" class="form-control" type="number" min="0" step="any" inputmode="decimal" aria-describedby="budget-verdict">
+            <button id="budget-up" class="btn btn-secondary" type="button" aria-label="Increase budget by 1 MW">+</button>
+          </div>
+          <p id="budget-verdict" role="status" hidden></p>
+          <div class="budget-send">
+            <button id="budget-send" class="btn btn-secondary" type="button" disabled>Send to chat</button>
+            <p id="budget-send-status" role="status" hidden></p>
+          </div>
+        </section>
         <section class="model" aria-labelledby="model-title">
           <div class="model-header">
             <h2 id="model-title">3D view</h2>
