@@ -319,7 +319,6 @@ test("credits and check_plot report the engine balance and distinguish insuffici
   assert.match(text.text, /costs 5 credits.*2 credits available and 7 credits reserved/);
   assert.match(text.text, /balance does not cover a new study/);
   assert.match(text.text, /standard feasibility study costs 1 credit.*standard data center study rate is 3 credits/);
-  assert.match(text.text, /standard feasibility study costs 1 credit.*standard data center study rate is 3 credits/);
 
   h.fake.billing.unlimited_credits = true;
   const unlimited = { ...balance, unlimited_credits: true };
