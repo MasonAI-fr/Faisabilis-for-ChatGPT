@@ -10,8 +10,8 @@ import { readConfig } from "../src/server/config.js";
 import { createFaisabilisServer } from "../src/server/http.js";
 import { getStudyOutput, panelSourcePageOutput, panelStudyOutput, showStudyOutput } from "../src/shared/study-results.js";
 
-async function listen(server: Server) {
-  server.listen(0, "127.0.0.1");
+async function listen(server: Server, port = 0) {
+  server.listen(port, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address === "object");
@@ -24,6 +24,80 @@ function close(server: Server) {
   server.closeAllConnections();
   return closed;
 }
+
+function studyRpc(origin: string) {
+  let requestId = 0;
+  return async (method: string, params: object) => {
+    const response = await fetch(`${origin}/mcp`, {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++requestId, method, params }),
+    });
+    const body = await response.text();
+    assert.equal(response.status, 200, body);
+    const json = response.headers.get("Content-Type")?.startsWith("text/event-stream")
+      ? body.split("\n").find((line) => line.startsWith("data: "))?.slice(6) : body;
+    assert.ok(json, body);
+    const message = JSON.parse(json);
+    assert.ok(message.result, JSON.stringify(message.error));
+    return message.result;
+  };
+}
+
+test("a listed report works after the server restarts while the study is still published", async (t) => {
+  let generation = 1;
+  let progress = 100;
+  let downloads = 0;
+  const pdf = "%PDF-1.7\nSynthetic report\n%%EOF";
+  const engine = createServer((req, res) => {
+    const json = (value: object) => res.setHeader("Content-Type", "application/json").end(JSON.stringify(value));
+    switch (req.url) {
+      case "/feasibility/projects/19":
+        return json({ id: 19, status: "done", generation, validation: { agent_python_study: {} } });
+      case "/feasibility/projects/19/runs":
+        return json([{ generation, status: "completed", progress_pct: progress }]);
+      case "/feasibility/projects/19/scenarios":
+        return json([{ id: 26, name: "Option", metrics: { it_power_mw: 2 } }]);
+      case "/feasibility/projects/19/assets":
+        return json([{ id: 31, kind: "report_pdf", generation: 1, meta: { scenario_id: 26 } }]);
+      case "/downloads/assets/31":
+        downloads++;
+        return res.setHeader("Content-Type", "application/pdf").end(pdf);
+      default:
+        return res.writeHead(404).end();
+    }
+  });
+  const dir = await mkdtemp(join(tmpdir(), "faisabilis-files-"));
+  const config = readConfig({ ENGINE_URL: await listen(engine), DATA_DIR: dir, PUBLIC_URL: "https://study.example.test/mcp" });
+  let plugin = createFaisabilisServer(config);
+  t.after(async () => {
+    await Promise.all([close(plugin.http), close(engine)]);
+    plugin.store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const origin = await listen(plugin.http);
+  const result = await studyRpc(origin)("tools/call", { name: "get_study", arguments: { project_id: 19, sections: ["files"] } });
+  const report = getStudyOutput.parse(result.structuredContent).files?.[0];
+  assert.equal(report?.kind, "report_pdf");
+  assert.ok(report);
+  const url = new URL(new URL(report.url).pathname, origin);
+  assert.equal((await fetch(url, { method: "HEAD" })).status, 200);
+
+  await close(plugin.http);
+  plugin.store.close();
+  plugin = createFaisabilisServer(config);
+  assert.equal(await listen(plugin.http, Number(url.port)), origin);
+  const response = await fetch(url);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Content-Type"), "application/pdf");
+  assert.equal(await response.text(), pdf);
+
+  progress = 99;
+  assert.equal((await fetch(url)).status, 404);
+  progress = 100;
+  generation = 2;
+  assert.equal((await fetch(url)).status, 404);
+  assert.equal(downloads, 2);
+});
 
 test("study tools keep engine citations, empty option tables and panel-only geometry", async (t) => {
   const citation = { doc: "Règlement.pdf", pdf_page: 3, quote: "  Emprise réglementée.  ", page_region: [0, 0, 1, 1] };
@@ -89,28 +163,14 @@ test("study tools keep engine citations, empty option tables and panel-only geom
     store.close();
     await rm(dir, { recursive: true, force: true });
   });
-  let requestId = 0;
-  async function rpc(method: string, params: object) {
-    const response = await fetch(`${origin}/mcp`, {
-      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: ++requestId, method, params }),
-    });
-    const body = await response.text();
-    assert.equal(response.status, 200, body);
-    const json = response.headers.get("Content-Type")?.startsWith("text/event-stream")
-      ? body.split("\n").find((line) => line.startsWith("data: "))?.slice(6) : body;
-    assert.ok(json, body);
-    const message = JSON.parse(json);
-    assert.ok(message.result, JSON.stringify(message.error));
-    return message.result;
-  }
+  const rpc = studyRpc(origin);
   const call = (name: string, args: object): Promise<CallToolResult> => rpc("tools/call", { name, arguments: args });
 
   const summary = await call("get_study", { project_id: 7 });
   assert.deepEqual(Object.keys(summary.structuredContent ?? {}), ["summary"]);
   assert.deepEqual([...paths].sort(), ["/feasibility/projects/7", "/feasibility/projects/7/runs", "/feasibility/projects/7/scenarios"]);
   assert.deepEqual((await call("show_study", {}))._meta, { view: "list" });
-  assert.equal((await fetch(`${origin}/files/studies/7/8`)).status, 404);
+  assert.equal((await fetch(`${origin}/files/studies/7/8`, { method: "HEAD" })).status, 200);
 
   const study = getStudyOutput.parse((await call("get_study", { project_id: 7, sections: ["rules", "power"] })).structuredContent);
   assert.equal(study.summary.finished_at, "2026-10-01T12:00:00.000Z");

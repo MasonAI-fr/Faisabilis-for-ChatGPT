@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { EngineError } from "../engine.js";
 import { cadastralId, runStatus } from "../../shared/contracts.js";
-import { optionFigures, pageHighlight, projectId, scenarioId, studyFileKind, studyRow } from "../../shared/study-results.js";
+import { optionFigures, pageHighlight, projectId, scenarioId, studyRow, type StudyFile } from "../../shared/study-results.js";
 
 function omitEmpty(value: unknown): unknown {
   if (typeof value === "string") return value.trim() ? value : undefined;
@@ -141,14 +141,9 @@ export class StudyEngine {
     return this.json(`/feasibility/documents/${sha256}/page/${page}?${query}`, sourcePage);
   }
 
-  async file(project: number, assetId: number, generation: number): Promise<Response | undefined> {
-    const asset = (await this.assets(project)).find((item) => item.id === assetId
-      && (item.generation == null || item.generation === generation));
-    const kind = studyFileKind.safeParse(asset?.kind);
-    if (!kind.success) return undefined;
-
+  async download(assetId: number, kind: StudyFile["kind"]): Promise<Response> {
     const response = await this.fetch(`/downloads/assets/${assetId}`, AbortSignal.timeout(60_000));
-    const type = kind.data === "report_pdf" ? "application/pdf" : "image/png";
+    const type = kind === "report_pdf" ? "application/pdf" : "image/png";
     if (response.headers.get("Content-Type")?.split(";")[0] !== type) {
       await response.body?.cancel().catch(() => undefined);
       throw new EngineError("invalid_response");

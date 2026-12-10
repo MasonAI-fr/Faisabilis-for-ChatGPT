@@ -54,13 +54,12 @@ function completedAt(timestamp?: string | null): string | null {
 
 export class StudyResults {
   private readonly engine: StudyEngine;
-  private readonly listedFiles = new Map<string, number>();
 
   constructor(private readonly config: Config, private readonly store: Store) {
     this.engine = new StudyEngine(config.engineUrl);
   }
 
-  private async read(id: number, scenario?: number, firstOption = false, tracked?: TrackedStudy) {
+  private async finishedProject(id: number) {
     const [project, runs] = await Promise.all([this.engine.project(id), this.engine.runs(id)]);
     if (project.id !== id) throw new EngineError("invalid_response");
     const study = project.validation?.agent_python_study;
@@ -69,7 +68,11 @@ export class StudyResults {
     if (project.status !== "done" || !study || (currentRuns.length > 0 && !delivered)) {
       throw new ToolError("This project has no finished study to open. Use study_status for a tracked study or check the project ID.");
     }
+    return { project, study, delivered };
+  }
 
+  private async read(id: number, scenario?: number, firstOption = false, tracked?: TrackedStudy) {
+    const { project, study, delivered } = await this.finishedProject(id);
     const options = (await this.engine.scenarios(id)).map(({ id, name, metrics }) => ({ scenario_id: id, name, ...metrics }));
     const selected = scenario ?? (firstOption ? options[0]?.scenario_id : undefined);
     if (selected !== undefined && !options.some(({ scenario_id }) => scenario_id === selected)) {
@@ -101,7 +104,7 @@ export class StudyResults {
     const project = input.project_id ?? tracked?.project_id;
     if (project === undefined) throw new ToolError("Study not found in Faisabilis for ChatGPT. Use list_studies to find its ID.");
     const result = await this.read(project, input.scenario_id, false, tracked);
-    const { summary, scenario_id, rules, tables, generation } = result;
+    const { summary, scenario_id, rules, tables } = result;
     const data: GetStudy = { summary, scenario_id };
     for (const section of input.sections ?? []) {
       if (section === "rules") data.rules = rules;
@@ -112,7 +115,6 @@ export class StudyResults {
     }
     if (input.sections?.includes("files")) {
       data.files = this.fileLinks(result, await this.engine.assets(project));
-      this.remember(data.files, generation);
     }
     return data;
   }
@@ -120,7 +122,7 @@ export class StudyResults {
   async panel(input: PanelStudyInput) {
     const project = input.project_id;
     const result = await this.read(project, input.scenario_id, true);
-    const { summary, scenario_id, rules, generation } = result;
+    const { summary, scenario_id, rules } = result;
     const [assets, delivery] = await Promise.all([
       this.engine.assets(project).catch(() => []),
       scenario_id === undefined ? undefined : this.engine.maquette(project, scenario_id).catch(() => undefined),
@@ -135,7 +137,6 @@ export class StudyResults {
       else files[previous] = file;
     }
     const maquette = maquetteSchema.safeParse(delivery?.maquette).data;
-    this.remember(files, generation);
     return { data: { summary, scenario_id, rules, files }, maquette };
   }
 
@@ -190,21 +191,19 @@ export class StudyResults {
     return new URL(`/files/studies/${project}/${id}`, this.config.publicUrl).href;
   }
 
-  private remember(files: StudyFile[], generation: number) {
-    for (const { url } of files) this.listedFiles.set(new URL(url).pathname, generation);
-  }
-
   async file(request: Request, pathname: string): Promise<Response | undefined> {
     const matches = assetPath.exec(pathname);
     if (!matches) return undefined;
-    const generation = this.listedFiles.get(pathname);
-    if (generation === undefined) return new Response(null, { status: 404 });
-    const project = Number(matches[1]);
-    const asset = Number(matches[2]);
-    if (!Number.isSafeInteger(project) || !Number.isSafeInteger(asset)) return new Response(null, { status: 404 });
+    const projectId = Number(matches[1]);
+    const assetId = Number(matches[2]);
+    if (!Number.isSafeInteger(projectId) || !Number.isSafeInteger(assetId)) return new Response(null, { status: 404 });
     try {
-      const response = await this.engine.file(project, asset, generation);
-      if (!response) return new Response(null, { status: 404 });
+      const asset = (await this.engine.assets(projectId)).find(({ id }) => id === assetId);
+      const kind = studyFileKind.safeParse(asset?.kind).data;
+      if (!asset || !kind) return new Response(null, { status: 404 });
+      const { project } = await this.finishedProject(projectId);
+      if (asset.generation != null && asset.generation !== project.generation) return new Response(null, { status: 404 });
+      const response = await this.engine.download(asset.id, kind);
       const headers = new Headers({ "Cache-Control": "private, max-age=1800", "X-Content-Type-Options": "nosniff" });
       for (const key of ["Content-Type", "Content-Length", "Content-Disposition"] as const) {
         const value = response.headers.get(key);
@@ -216,7 +215,8 @@ export class StudyResults {
       }
       return new Response(response.body, { headers });
     } catch (error) {
-      const status = error instanceof EngineError && error.status === 404 ? 404 : 502;
+      const missing = error instanceof ToolError || (error instanceof EngineError && error.status === 404);
+      const status = missing ? 404 : 502;
       return new Response(null, { status });
     }
   }
