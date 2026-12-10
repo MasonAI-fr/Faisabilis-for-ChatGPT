@@ -12,7 +12,7 @@
       "interface": {
         "displayName": "Faisabilis",
         "shortDescription": "What can I build in France?",
-        "longDescription": "Faisabilis studies what can be built on a plot in France using local planning rules. The data center study is the programme available in ChatGPT today. Find a plot by cadastral reference, see its area, indicative planning zone, IGN aerial photo and price in credits, then decide whether to start a paid study. You can ask for progress at any time. The study determines what the planning rules allow.",
+        "longDescription": "Faisabilis studies what can be built on a plot in France using local planning rules. A standard feasibility study costs 1 credit. The standard data center study rate is 3 credits. The data center study is the programme available in ChatGPT today. Find a plot by cadastral reference, see its area, indicative planning zone, IGN aerial photo, quoted price and available credit balance, then decide whether to start a paid study. You can ask for progress at any time. The study determines what the planning rules allow.",
         "developerName": "Mason AI",
         "category": "Productivity",
         "capabilities": ["Read", "Write"],
