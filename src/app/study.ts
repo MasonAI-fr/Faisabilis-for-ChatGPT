@@ -4,10 +4,11 @@ import "@openai/mcp-extensions/app/styles.css";
 import "./styles.css";
 import type { Maquette } from "../shared/maquette.js";
 import type { PanelStudy, ShowStudy, StudyChoice, StudyFile, StudyOption, StudySummary } from "../shared/study-results.js";
+import { roundModelFigure } from "../shared/study-presentation.js";
 import { createViewer } from "./viewer.js";
 
 type ToolResult = Awaited<ReturnType<App["callServerTool"]>>;
-type PanelMeta = { maquette?: Maquette; files?: StudyFile[]; studies?: StudyChoice[] };
+type PanelMeta = { summary?: StudySummary; maquette?: Maquette; files?: StudyFile[]; studies?: StudyChoice[] };
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -18,6 +19,7 @@ const chooser = element("study-list");
 const studySection = element("study");
 const optionTabs = element("options");
 const tabPanel = element("option-panel");
+const optionStatus = element("option-status");
 const viewport = element("viewport");
 const canvas = element<HTMLCanvasElement>("model-canvas");
 const picture = element<HTMLImageElement>("model-picture");
@@ -38,6 +40,7 @@ let viewer: ReturnType<typeof createViewer>;
 let viewerProject: number | undefined;
 let viewerUnavailable = false;
 let fallbackUrl: string | undefined;
+let usingFallback = false;
 let active: { summary: StudySummary; scenario?: number } | undefined;
 let requestNumber = 0;
 
@@ -142,13 +145,25 @@ function updateTheme() {
 }
 
 function showFallback() {
+  usingFallback = true;
   canvas.hidden = true;
   viewControls.hidden = true;
-  picture.hidden = !fallbackUrl;
-  if (fallbackUrl) picture.src = fallbackUrl;
-  else picture.removeAttribute("src");
-  announce(help, fallbackUrl ? "Study image" : "");
-  announce(modelStatus, fallbackUrl ? "" : "3D view unavailable for this option.");
+  picture.hidden = true;
+  announce(help, "");
+  announce(modelStatus, fallbackUrl ? "Loading the study image…" : "The 3D view and study image are unavailable for this option.");
+  if (!fallbackUrl) {
+    picture.removeAttribute("src");
+    return;
+  }
+  if (picture.src !== fallbackUrl) picture.src = fallbackUrl;
+  if (picture.complete && picture.naturalWidth) showLoadedPicture();
+}
+
+function showLoadedPicture() {
+  if (!usingFallback || !fallbackUrl || picture.currentSrc !== fallbackUrl) return;
+  picture.hidden = false;
+  announce(modelStatus, "");
+  announce(help, "Interactive 3D is unavailable. Showing the study image.");
 }
 
 function loseViewer() {
@@ -163,10 +178,12 @@ function renderModel(project: number, maquette: Maquette | undefined, file: Stud
   picture.alt = option ? `Study image of ${option.name}` : "Study image of the site";
   if (maquette && !viewerUnavailable) {
     try {
-      viewer ??= createViewer(canvas, viewport, loseViewer);
+      viewer ??= createViewer(canvas, viewport, loseViewer, () => announce(modelStatus, ""));
       if (!viewer) viewerUnavailable = true;
       else {
+        usingFallback = false;
         canvas.hidden = false;
+        announce(modelStatus, "Drawing the 3D view…");
         canvas.setAttribute("aria-label", maquette.buildings.length
           ? `3D site model. Buildings include ${maquette.buildings.map(({ name }) => name).join(", ")}.`
           : "3D site model");
@@ -177,7 +194,6 @@ function renderModel(project: number, maquette: Maquette | undefined, file: Stud
         picture.removeAttribute("src");
         viewControls.hidden = false;
         announce(help, "Drag to orbit. Scroll or pinch to zoom.");
-        announce(modelStatus, "");
         return;
       }
     } catch {
@@ -198,6 +214,7 @@ function renderStudy(summary: StudySummary, scenario: number | undefined, maquet
   chooser.hidden = true;
   studySection.hidden = false;
   announce(status, "");
+  announce(optionStatus, "");
   for (const tab of optionTabs.querySelectorAll<HTMLButtonElement>("[role=tab]")) {
     const selected = Number(tab.dataset.scenario) === scenario;
     tab.setAttribute("aria-selected", String(selected));
@@ -234,7 +251,7 @@ function renderChoices(studies: StudyChoice[]) {
 }
 
 function toolMessage(result: ToolResult): string {
-  const message = result.content.find((item) => item.type === "text");
+  const message = result.content?.find((item) => item.type === "text");
   return message?.type === "text" ? message.text : "The study could not be opened. Try again shortly.";
 }
 
@@ -243,13 +260,14 @@ async function select(project_id: number, scenario_id?: number) {
     && !tabPanel.hasAttribute("aria-busy")) return;
   const request = ++requestNumber;
   tabPanel.setAttribute("aria-busy", "true");
-  announce(active ? modelStatus : status, "Loading the study option…");
+  const feedback = active ? optionStatus : status;
+  announce(feedback, "Loading the study option…");
   try {
     const result = await app.callServerTool({ name: "panel_study", arguments: { project_id, scenario_id } }, { timeout: 180_000 });
     if (request !== requestNumber) return;
     const data = result.structuredContent as PanelStudy | undefined;
     if (result.isError || !data?.summary) {
-      announce(active ? modelStatus : status, toolMessage(result));
+      announce(feedback, result.isError ? toolMessage(result) : "The study data is missing. Try selecting the option again.");
       return;
     }
     const option = renderStudy(data.summary, data.scenario_id, (result._meta as PanelMeta | undefined)?.maquette, data.files);
@@ -257,11 +275,15 @@ async function select(project_id: number, scenario_id?: number) {
       const { name, scenario_id, it_power_mw, total_power_mw } = option;
       void openai.modelContext?.update({
         content: [{ type: "text", text: `Selected ${name} in the Faisabilis study for project ${project_id}.` }],
-        structuredContent: { project_id, scenario_id, option: name, it_power_mw, total_power_mw },
+        structuredContent: {
+          project_id, scenario_id, option: name,
+          it_power_mw: it_power_mw === undefined ? undefined : roundModelFigure(it_power_mw),
+          total_power_mw: total_power_mw === undefined ? undefined : roundModelFigure(total_power_mw),
+        },
       }).catch(() => undefined);
     }
   } catch {
-    if (request === requestNumber) announce(active ? modelStatus : status, "This option could not be loaded. Try selecting it again.");
+    if (request === requestNumber) announce(feedback, "This option could not be loaded. Try selecting it again.");
   } finally {
     if (request === requestNumber) tabPanel.removeAttribute("aria-busy");
   }
@@ -281,27 +303,39 @@ function applyHost(context: ReturnType<App["getHostContext"]>) {
 
 element("top").onclick = () => viewer?.frame(true);
 element("reset").onclick = () => viewer?.frame();
+picture.onload = showLoadedPicture;
 picture.onerror = () => {
-  if (picture.hidden) return;
+  if (!usingFallback || !fallbackUrl) return;
   picture.hidden = true;
   announce(help, "");
-  announce(modelStatus, "3D view unavailable for this option.");
+  announce(modelStatus, "The 3D view and study image are unavailable for this option.");
 };
+const initialResultTimer = window.setTimeout(() => {
+  announce(status, "The study data has not arrived. Reopen Faisabilis from the conversation if this continues.");
+}, 30_000);
 colorPreference.addEventListener("change", updateTheme);
 app.addEventListener("hostcontextchanged", applyHost);
 app.ontoolresult = (result) => {
+  clearTimeout(initialResultTimer);
   requestNumber++;
   tabPanel.removeAttribute("aria-busy");
   if (result.isError) {
     announce(status, toolMessage(result));
     return;
   }
-  const data = result.structuredContent as ShowStudy | undefined;
-  const meta = result._meta as PanelMeta | undefined;
-  if (data?.summary) renderStudy(data.summary, data.scenario_id, meta?.maquette, meta?.files);
-  else renderChoices(meta?.studies ?? []);
+  try {
+    const data = result.structuredContent as ShowStudy | undefined;
+    const meta = result._meta as PanelMeta | undefined;
+    if (meta?.summary) renderStudy(meta.summary, data?.scenario_id, meta.maquette, meta.files);
+    else if (data?.summary) void select(data.summary.project_id, data.scenario_id);
+    else if (data || meta?.studies) renderChoices(meta?.studies ?? []);
+    else announce(status, "The study data is missing. Open the study again from the conversation.");
+  } catch {
+    announce(status, "The study could not be displayed. Open it again from the conversation.");
+  }
 };
 app.onteardown = () => {
+  clearTimeout(initialResultTimer);
   requestNumber++;
   viewer?.dispose();
   colorPreference.removeEventListener("change", updateTheme);
@@ -311,5 +345,6 @@ try {
   await app.connect();
   applyHost(app.getHostContext());
 } catch {
+  clearTimeout(initialResultTimer);
   announce(status, "The Faisabilis panel could not connect. Open the study again from the conversation.");
 }

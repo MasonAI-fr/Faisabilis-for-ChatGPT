@@ -13,6 +13,7 @@
 
 main {
   width: min(100%, 1040px);
+  min-width: 0;
   margin-inline: auto;
   padding: max(16px, var(--safe-top, 0px)) max(12px, var(--safe-right, 0px))
     max(16px, var(--safe-bottom, 0px)) max(12px, var(--safe-left, 0px));
@@ -70,6 +71,7 @@ button:focus-visible, summary:focus-visible {
 .options { display: flex; gap: 4px; overflow: auto; border-bottom: 1px solid var(--study-stroke); }
 .option {
   flex: 0 0 auto;
+  max-width: 100%;
   padding: 8px 10px;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -78,7 +80,8 @@ button:focus-visible, summary:focus-visible {
   color: var(--study-quiet);
   font: inherit;
   font-weight: 585;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 .option[aria-selected="true"] { border-color: var(--study-accent); color: var(--foreground); }
 .option:hover, .option:focus-visible { background: var(--study-accent-bg); }
@@ -113,7 +116,8 @@ button:focus-visible, summary:focus-visible {
 .view-controls .btn { min-height: 34px; padding: 3px 9px; font-size: 12px; }
 .viewport { position: relative; height: clamp(280px, 52dvh, 560px); background: var(--stage-background); }
 .viewport canvas, .viewport img { display: block; width: 100%; height: 100%; }
-.viewport:has(img:not([hidden])) { height: auto; }
+.viewport:has(canvas[hidden]) { height: auto; display: flow-root; }
+.viewport:has(canvas[hidden]) .model-status { position: static; margin: 10px; }
 .viewport canvas { cursor: grab; touch-action: none; }
 .viewport canvas:active { cursor: grabbing; }
 .viewport img { height: auto; max-height: 560px; object-fit: contain; }
@@ -122,7 +126,6 @@ button:focus-visible, summary:focus-visible {
   top: 10px;
   left: 10px;
   right: 10px;
-  width: fit-content;
   border: 1px solid var(--study-stroke);
   border-radius: 8px;
   background: var(--background);
@@ -131,12 +134,19 @@ button:focus-visible, summary:focus-visible {
   font-size: 12px;
 }
 .model-help { padding: 6px 10px; color: var(--study-quiet); font-size: 12px; }
+.panel-status { margin-block: 8px; color: var(--foreground); overflow-wrap: anywhere; }
 
 #choices { list-style: none; padding: 0; }
 #choices li { margin-top: 6px; }
 #choices button { width: 100%; justify-content: flex-start; text-align: start; white-space: normal; }
 #empty-list { margin-top: 8px; color: var(--study-quiet); }
-#status { margin-bottom: 8px; }
+
+@media (max-width: 359px) {
+  .plot { gap: 5px 10px; }
+  .figures > div { padding-inline: 6px; }
+  .figures dd { font-size: 16px; }
+  .figures dd span { font-size: 10px; }
+}
 
 @media (min-width: 600px) {
   main {

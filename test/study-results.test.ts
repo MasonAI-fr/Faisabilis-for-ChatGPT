@@ -49,7 +49,10 @@ test("study tools keep engine citations, empty option tables and panel-only geom
       case "/feasibility/projects/7/runs":
         return json([{ generation: 1, status: "completed", progress_pct: progress, completed_at: "2026-10-01T12:00:00" }]);
       case "/feasibility/projects/7/scenarios":
-        return json([{ id: 13, name: "Option 1", metrics: { it_power_mw: 5 } }, { id: 15, name: "Option 2", metrics: { it_power_mw: 0 } }]);
+        return json([
+          { id: 13, name: "Option 1", metrics: { it_power_mw: 5 } },
+          { id: 15, name: "Option 2", metrics: { it_power_mw: 0, grid_request_mva: 9.1273658, height_m: 17.5432846 } },
+        ]);
       case "/feasibility/projects/7/assets":
         return json([{ id: 8, kind: "maquette_view_png", meta: { study_index: 0 } }, { id: 9, kind: "python_study_source_pdf" }]);
       case "/feasibility/projects/7/maquette?scenario=15":
@@ -96,6 +99,8 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   const study = getStudyOutput.parse((await call("get_study", { project_id: 7, sections: ["rules", "power"] })).structuredContent);
   assert.equal(study.summary.finished_at, "2026-10-01T12:00:00.000Z");
   assert.equal(study.summary.outcome, "buildable");
+  assert.equal(study.summary.options[1]?.grid_request_mva, 9.13);
+  assert.equal(study.summary.options[1]?.height_m, 17.54);
   assert.deepEqual(study.rules, [{ label: "Emprise", value: 0, citations: [citation] }]);
   assert.deepEqual(study.power, [{ label: "Réseau", value: "26,5" }]);
   const option = getStudyOutput.parse((await call("get_study", { project_id: 7, scenario_id: 15, sections: ["power"] })).structuredContent);
@@ -105,11 +110,16 @@ test("study tools keep engine citations, empty option tables and panel-only geom
 
   const result = await call("show_study", { project_id: 7, scenario_id: 15 });
   assert.deepEqual(Object.keys(result.structuredContent ?? {}), ["summary", "scenario_id"]);
-  assert.equal(showStudyOutput.parse(result.structuredContent).scenario_id, 15);
+  const shown = showStudyOutput.parse(result.structuredContent);
+  assert.equal(shown.scenario_id, 15);
+  assert.equal(shown.summary?.options[1]?.grid_request_mva, 9.13);
   assert.deepEqual(result._meta?.maquette, maquette);
   const panel = await call("panel_study", { project_id: 7, scenario_id: 15 });
   assert.deepEqual(panel._meta?.maquette, maquette);
-  const { files } = panelStudyOutput.parse(panel.structuredContent);
+  const { files, summary: exact } = panelStudyOutput.parse(panel.structuredContent);
+  assert.equal(exact.options[1]?.grid_request_mva, 9.1273658);
+  assert.equal(exact.options[1]?.height_m, 17.5432846);
+  assert.deepEqual(result._meta?.summary, exact);
   assert.deepEqual(files, [{ kind: "maquette_view_png", scenario_id: 15, url: "https://study.example.test/files/studies/7/8" }]);
   const picture = await fetch(`${origin}${new URL(files[0]!.url).pathname}`);
   assert.equal(picture.headers.get("Content-Type"), "image/png");

@@ -2,9 +2,10 @@ import { readFile } from "node:fs/promises";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { OpenAIUiResourceMetadata, OpenAIUiToolMetadata } from "@openai/mcp-extensions/server";
 import {
-  getStudyInput, getStudyOutput, panelStudyInput, panelStudyOutput, showStudyInput, showStudyOutput,
+  getStudyInput, getStudyOutput, panelStudyInput, panelStudyOutput, showStudyInput, showStudyOutput, tableSections,
   type GetStudyInput, type PanelStudyInput, type ShowStudyInput,
 } from "../../shared/study-results.js";
+import { roundModelFigure, studySummaryForModel } from "../../shared/study-presentation.js";
 import { ToolError } from "../errors.js";
 import { readOnly, success, tool } from "../register.js";
 import type { StudyResults } from "./study-results.js";
@@ -33,6 +34,12 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
     annotations: readOnly,
   }, tool(async (input: GetStudyInput) => {
     const data = await studies.get(input);
+    data.summary = studySummaryForModel(data.summary);
+    for (const section of ["rules", ...tableSections.options] as const) {
+      if (section === "next_studies") continue;
+      const rows = data[section];
+      if (rows) data[section] = rows.map((row) => typeof row.value === "number" ? { ...row, value: roundModelFigure(row.value) } : row);
+    }
     return success(data, `Finished Faisabilis study for ${data.summary.plot.commune ?? `project ${data.summary.project_id}`}. Grid capacity must be confirmed by the operator.`);
   }));
 
@@ -53,8 +60,8 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
     }
     const { data, maquette } = await studies.panel({ project_id, scenario_id });
     return {
-      ...success({ summary: data.summary, scenario_id: data.scenario_id }, "Opened the Faisabilis study panel."),
-      _meta: { maquette, files: data.files },
+      ...success({ summary: studySummaryForModel(data.summary), scenario_id: data.scenario_id }, "Opened the Faisabilis study panel."),
+      _meta: { summary: data.summary, maquette, files: data.files },
     };
   }));
 

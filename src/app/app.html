@@ -7,7 +7,7 @@
 </head>
 <body>
   <main>
-    <p id="status" role="status">Opening the study…</p>
+    <p id="status" class="panel-status" role="status">Loading the Faisabilis panel…</p>
     <section id="study-list" hidden aria-labelledby="list-title">
       <h1 id="list-title">Faisabilis studies</h1>
       <p id="empty-list" hidden>No studies have been launched in Faisabilis for ChatGPT.</p>
@@ -25,6 +25,7 @@
 
       <div id="options" class="options" role="tablist" aria-label="Study options"></div>
       <div id="option-panel" role="tabpanel">
+        <p id="option-status" class="panel-status" role="status" hidden></p>
         <dl id="figures" class="figures" aria-label="Key study figures"></dl>
         <section class="model" aria-labelledby="model-title">
           <div class="model-header">

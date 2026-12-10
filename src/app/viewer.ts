@@ -3,7 +3,9 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { Maquette } from "../shared/maquette.js";
 import { buildSite } from "./site-model.js";
 
-export function createViewer(canvas: HTMLCanvasElement, viewport: HTMLElement, unavailable: () => void) {
+export function createViewer(
+  canvas: HTMLCanvasElement, viewport: HTMLElement, unavailable: () => void, rendered: () => void,
+) {
   const gl = canvas.getContext("webgl2", { antialias: true, alpha: false });
   if (!gl) return undefined;
   const renderer = new WebGLRenderer({ canvas, context: gl, antialias: true });
@@ -30,7 +32,13 @@ export function createViewer(canvas: HTMLCanvasElement, viewport: HTMLElement, u
     frameRequest = requestAnimationFrame(() => {
       frameRequest = 0;
       if (canvas.hidden || gl!.isContextLost()) return;
-      renderer.render(scene, camera);
+      try {
+        renderer.render(scene, camera);
+      } catch {
+        unavailable();
+        return;
+      }
+      rendered();
     });
   }
 
