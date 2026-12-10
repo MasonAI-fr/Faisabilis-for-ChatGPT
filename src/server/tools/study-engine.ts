@@ -67,6 +67,7 @@ const runs = z.array(z.object({
 const assets = z.array(z.object({
   id: z.int().positive(),
   kind: z.string(),
+  generation: z.int().nullish(),
   meta: z.object({
     scenario_id: scenarioId.nullish(), study_index: z.int().nonnegative().nullish(),
     document_name: z.string().nullish(), document_sha256: z.string().nullish(),
@@ -140,8 +141,9 @@ export class StudyEngine {
     return this.json(`/feasibility/documents/${sha256}/page/${page}?${query}`, sourcePage);
   }
 
-  async file(project: number, assetId: number): Promise<Response | undefined> {
-    const asset = (await this.assets(project)).find(({ id }) => id === assetId);
+  async file(project: number, assetId: number, generation: number): Promise<Response | undefined> {
+    const asset = (await this.assets(project)).find((item) => item.id === assetId
+      && (item.generation == null || item.generation === generation));
     const kind = studyFileKind.safeParse(asset?.kind);
     if (!kind.success) return undefined;
 

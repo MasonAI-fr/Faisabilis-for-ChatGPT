@@ -79,7 +79,8 @@ const studySummary = z.object({
 });
 
 export const studyFileKind = z.enum([
-  "report_pdf", "presentation_png", "plan_png", "presentation_street_png", "relief_section_png",
+  "report_pdf", "presentation_png", "plan_png", "presentation_street_png",
+  "relief_plan_png", "relief_cut_png", "relief_cut_cross_png", "relief_section_png",
   "electricity_grid_map_png", "maquette_view_png",
 ]);
 const studyFiles = z.array(z.object({ kind: studyFileKind, scenario_id: scenarioId.optional(), url: z.url() }));

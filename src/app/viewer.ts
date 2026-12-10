@@ -12,9 +12,9 @@ export function createViewer(
   const scene = new Scene();
   const background = new Color();
   scene.background = background;
-  scene.add(new HemisphereLight("#ffffff", "#9d998b", 1.2));
-  const sun = new DirectionalLight("#fff8ed", 1.3);
-  sun.position.set(-120, 220, 90);
+  scene.add(new HemisphereLight("#ffffff", "#9d998b", 1.05));
+  const sun = new DirectionalLight("#fff8ed", 1.8);
+  sun.position.set(-170, 105, 125);
   scene.add(sun);
 
   const camera = new PerspectiveCamera(40, 1, 1, 10_000);

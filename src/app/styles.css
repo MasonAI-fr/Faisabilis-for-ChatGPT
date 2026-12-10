@@ -73,6 +73,51 @@ button:focus-visible, summary:focus-visible {
 .study-views [aria-current="page"] { background: var(--study-accent-bg); color: var(--study-accent); }
 .panel-view { margin-top: 12px; }
 
+.study-presentation { margin-top: 12px; }
+.pictures-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
+.picture-gallery { display: grid; gap: 11px; margin-top: 9px; }
+.study-picture { min-width: 0; margin: 0; overflow: hidden; border: 1px solid var(--study-stroke); border-radius: 12px; }
+.picture-button {
+  display: block;
+  position: relative;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--stage-background);
+  color: var(--foreground);
+  font: inherit;
+  cursor: zoom-in;
+}
+.picture-button img { display: block; width: 100%; height: auto; }
+.picture-button[data-loading] img { position: absolute; opacity: 0; }
+.picture-note { display: grid; place-items: center; min-height: 76px; padding: 8px; }
+.study-presentation .picture-button[data-loading] .picture-note { min-height: 110px; }
+.study-picture figcaption { padding: 6px 9px; color: var(--study-quiet); }
+.picture-dialog {
+  box-sizing: border-box;
+  width: min(1024px, calc(100% - max(6px, var(--safe-left, 0px)) - max(6px, var(--safe-right, 0px))));
+  height: min(94dvh, 960px);
+  max-width: none;
+  max-height: calc(100% - max(6px, var(--safe-top, 0px)) - max(6px, var(--safe-bottom, 0px)));
+  padding: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--study-stroke);
+  border-radius: 12px;
+}
+.picture-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.picture-dialog::backdrop { background: #161818b0; }
+.picture-dialog-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 10px; padding: 8px; }
+.picture-dialog-header h2 { overflow-wrap: anywhere; }
+.picture-dialog-header .source-actions { margin-bottom: 0; }
+.picture-dialog .panel-status { padding-inline: 8px; }
+.picture-scroll { overflow: auto; overscroll-behavior: contain; background: var(--stage-background); }
+.picture-scroll:not([data-actual-size]) { display: grid; align-items: safe center; }
+.picture-scroll:focus-visible { outline: 2px solid var(--study-accent); outline-offset: -2px; }
+.picture-scroll img { display: block; width: 100%; height: auto; margin-inline: auto; }
+.picture-scroll[data-actual-size] img { width: auto; max-width: none; }
+
 .options { display: flex; gap: 4px; overflow: auto; border-bottom: 1px solid var(--study-stroke); }
 .option {
   flex: 0 0 auto;
@@ -199,6 +244,8 @@ button:focus-visible, summary:focus-visible {
   font-size: 12px;
 }
 .model-help { padding: 6px 10px; color: var(--study-quiet); font-size: 12px; }
+.terrain-elevation { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; padding: 0 10px 7px; color: var(--study-quiet); font-size: 12px; }
+.elevation-shading { width: 38px; height: 6px; border-radius: 4px; background: linear-gradient(90deg, #999782, #e0dfcc); }
 .panel-status { margin-block: 8px; color: var(--foreground); overflow-wrap: anywhere; }
 
 #choices { list-style: none; padding: 0; }
@@ -211,6 +258,7 @@ button:focus-visible, summary:focus-visible {
   .figures > div { padding-inline: 6px; }
   .figures dd { font-size: 16px; }
   .figures dd span { font-size: 10px; }
+  .viewport { height: min(100vw, 420px); }
 }
 
 @media (min-width: 600px) {

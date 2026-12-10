@@ -61,12 +61,18 @@ test("study tools keep engine citations, empty option tables and panel-only geom
         ]);
       case "/feasibility/projects/7/assets":
         return json([
-          { id: 8, kind: "maquette_view_png", meta: { study_index: 0 } },
+          { id: 8, kind: "maquette_view_png", generation: 1, meta: { study_index: 0 } },
           { id: 9, kind: "python_study_source_pdf", meta: { document_name: citation.doc, document_sha256: sourceHash } },
+          { id: 10, kind: "presentation_png", generation: 1, meta: { study_index: 0 } },
+          { id: 11, kind: "presentation_png", generation: 1, meta: { study_index: 0 } },
+          { id: 12, kind: "presentation_png", generation: 0, meta: { study_index: 0 } },
+          { id: 13, kind: "relief_cut_cross_png", generation: 1, meta: { study_index: 0 } },
+          { id: 14, kind: "presentation_png", generation: 1, meta: { study_index: 1 } },
         ]);
       case "/feasibility/projects/7/maquette?scenario=15":
         return json({ maquette, files: [{ kind: "maquette_view_png", download_url: "/downloads/assets/8" }] });
       case "/downloads/assets/8":
+      case "/downloads/assets/13":
         return res.setHeader("Content-Type", "image/png").end("synthetic picture");
       default:
         return res.writeHead(404).end();
@@ -129,11 +135,17 @@ test("study tools keep engine citations, empty option tables and panel-only geom
   assert.equal(exact.options[1]?.grid_request_mva, 9.1273658);
   assert.equal(exact.options[1]?.height_m, 17.5432846);
   assert.deepEqual(result._meta?.summary, exact);
-  assert.deepEqual(files, [{ kind: "maquette_view_png", scenario_id: 15, url: "https://study.example.test/files/studies/7/8" }]);
-  const picture = await fetch(`${origin}${new URL(files[0]!.url).pathname}`);
+  assert.deepEqual(files, [
+    { kind: "maquette_view_png", scenario_id: 15, url: "https://study.example.test/files/studies/7/8" },
+    { kind: "presentation_png", scenario_id: 15, url: "https://study.example.test/files/studies/7/11" },
+    { kind: "relief_cut_cross_png", scenario_id: 15, url: "https://study.example.test/files/studies/7/13" },
+    { kind: "presentation_png", scenario_id: 13, url: "https://study.example.test/files/studies/7/14" },
+  ]);
+  const picture = await fetch(`${origin}${new URL(files[2]!.url).pathname}`);
   assert.equal(picture.headers.get("Content-Type"), "image/png");
   assert.equal(await picture.text(), "synthetic picture");
   assert.equal((await fetch(`${origin}/files/studies/7/9`)).status, 404);
+  assert.equal((await fetch(`${origin}/files/studies/7/12`)).status, 404);
   assert.equal((await fetch(`${origin}/files/studies/8/8`)).status, 404);
 
   const source = await call("panel_source_page", { project_id: 7, doc: " REGLEMENT.PDF ", pdf_page: 3, quote: citation.quote });

@@ -26,11 +26,13 @@
       <nav class="study-views" aria-label="Study views">
         <button id="view-study" class="btn btn-secondary" type="button" aria-current="page">Study</button>
         <button id="view-sources" class="btn btn-secondary" type="button">Sources</button>
+        <button id="view-pictures" class="btn btn-secondary" type="button">Pictures</button>
       </nav>
       <div id="options" class="options" role="tablist" aria-label="Study options"></div>
       <p id="option-status" class="panel-status" role="status" hidden></p>
       <div id="option-panel" role="tabpanel">
         <div id="study-view">
+          <div id="study-presentation" class="study-presentation" hidden></div>
           <dl id="figures" class="figures" aria-label="Key study figures"></dl>
           <section class="power-budget" aria-labelledby="budget-label">
             <label id="budget-label" for="budget-value">Power the grid can give this site (MW)</label>
@@ -59,6 +61,9 @@
               <p id="model-status" class="model-status" role="status" hidden></p>
             </div>
             <p id="model-help" class="model-help" hidden></p>
+            <div id="terrain-elevation" class="terrain-elevation" hidden>
+              <span>Elevation</span><span class="elevation-shading" aria-hidden="true"></span><span id="elevation-range"></span>
+            </div>
           </section>
         </div>
 
@@ -85,9 +90,31 @@
             <blockquote id="source-quote" lang="fr" hidden></blockquote>
           </section>
         </div>
+        <section id="pictures-view" class="panel-view" aria-labelledby="pictures-title" hidden>
+          <div class="pictures-header">
+            <h2 id="pictures-title">Study pictures</h2>
+            <a id="report-link" class="btn btn-secondary" hidden>Open report PDF</a>
+          </div>
+          <p id="report-status" class="panel-status" role="status" hidden></p>
+          <p id="pictures-empty" class="panel-status" hidden></p>
+          <div id="picture-gallery" class="picture-gallery"></div>
+        </section>
       </div>
     </section>
   </main>
+  <dialog id="picture-dialog" class="picture-dialog" aria-labelledby="picture-title">
+    <div class="picture-dialog-header">
+      <h2 id="picture-title"></h2>
+      <div class="source-actions">
+        <button id="picture-size" class="btn btn-secondary" type="button" aria-controls="picture-scroll" hidden>Fit width</button>
+        <button id="picture-close" class="btn btn-secondary" type="button" autofocus>Close</button>
+      </div>
+    </div>
+    <p id="picture-status" class="panel-status" role="status" hidden></p>
+    <div id="picture-scroll" class="picture-scroll" tabindex="0" aria-label="Full-size study picture" hidden>
+      <img id="picture-detail" alt="">
+    </div>
+  </dialog>
   <script type="module" src="./study.ts"></script>
 </body>
 </html>

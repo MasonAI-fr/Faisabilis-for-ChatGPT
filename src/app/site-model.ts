@@ -14,6 +14,11 @@ const layerColors = new Map([
   ["VOIRIES", "#cbcdc8"], ["STATIONNEMENT", "#d9dee2"], ["EAUX_PLUVIALES", "#a5c6d8"],
 ]);
 
+function terrainShade(height: number, ground: Ground): number {
+  const span = ground.high_m - ground.low_m;
+  return span > 0 ? 0.62 + 0.38 * Math.min(1, Math.max(0, height / span)) : 1;
+}
+
 function groundGrid(ground: Ground) {
   const { cols, rows, pixel_m: size, x0, y_top } = ground;
   const bytes = Uint8Array.from(atob(ground.z_cm_b64), (byte) => byte.charCodeAt(0));
@@ -36,7 +41,52 @@ function groundGrid(ground: Ground) {
   return { cell, sample };
 }
 
-function groundTexture({ ground, site, layers }: Maquette): CanvasTexture {
+type GroundCell = ReturnType<typeof groundGrid>["cell"];
+type HeightPoint = [x: number, y: number, altitude: number];
+
+function paintContours(ctx: CanvasRenderingContext2D, ground: Ground, cell: GroundCell) {
+  const { rows, cols, low_m, high_m } = ground;
+  const stride = Math.max(1, Math.ceil(Math.max(rows, cols) / 220));
+  const interval = Math.max(1, Math.ceil((high_m - low_m) / 10));
+  const columnScale = ctx.canvas.width / cols;
+  const rowScale = ctx.canvas.height / rows;
+  const point = (row: number, column: number): HeightPoint =>
+    [(column + 0.5) * columnScale, (row + 0.5) * rowScale, low_m + cell(row, column)];
+
+  function trace(a: HeightPoint, b: HeightPoint, c: HeightPoint) {
+    const low = Math.min(a[2], b[2], c[2]);
+    const high = Math.max(a[2], b[2], c[2]);
+    for (let level = (Math.floor(low / interval) + 1) * interval; level <= high; level += interval) {
+      let started = false;
+      for (const [start, end] of [[a, b], [b, c], [c, a]] as const) {
+        if ((start[2] < level) === (end[2] < level)) continue;
+        const t = (level - start[2]) / (end[2] - start[2]);
+        const x = start[0] + (end[0] - start[0]) * t;
+        const y = start[1] + (end[1] - start[1]) * t;
+        if (!started) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+        started = true;
+      }
+    }
+  }
+
+  ctx.beginPath();
+  for (let row = 0; row < rows - 1; row += stride) {
+    const nextRow = Math.min(row + stride, rows - 1);
+    for (let column = 0; column < cols - 1; column += stride) {
+      const nextColumn = Math.min(column + stride, cols - 1);
+      const nw = point(row, column), ne = point(row, nextColumn);
+      const sw = point(nextRow, column), se = point(nextRow, nextColumn);
+      trace(nw, sw, ne);
+      trace(ne, sw, se);
+    }
+  }
+  ctx.strokeStyle = "#535c426b";
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+}
+
+function groundTexture({ ground, site, layers, terrain }: Maquette, cell: GroundCell): CanvasTexture {
   const { cols, rows, pixel_m: size, x0, y_top } = ground;
   const canvas = document.createElement("canvas");
   const scale = 1536 / Math.max(cols, rows);
@@ -69,6 +119,7 @@ function groundTexture({ ground, site, layers }: Maquette): CanvasTexture {
   for (const [type, color] of layerColors) {
     for (const layer of layers) if (layer.type === type) fill(layer.polygons, color);
   }
+  if (!terrain) paintContours(ctx, ground, cell);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   return texture;
@@ -81,7 +132,7 @@ function sampleIndices(count: number, step: number): number[] {
   return indices;
 }
 
-function groundGeometry(model: Maquette, cell: ReturnType<typeof groundGrid>["cell"], coarse: boolean): BufferGeometry {
+function groundGeometry(model: Maquette, cell: GroundCell, coarse: boolean): BufferGeometry {
   const { ground, terrain } = model;
   const stride = terrain?.block ?? (coarse ? 2 : 1);
   const { rows, cols, x0, y_top, pixel_m: size } = ground;
@@ -91,10 +142,13 @@ function groundGeometry(model: Maquette, cell: ReturnType<typeof groundGrid>["ce
   if (terrain) {
     for (let i = 0; i < terrain.cut.length; i += 2) cut.add(terrain.cut[i]! * cols + terrain.cut[i + 1]!);
   }
-  const positions = [], uvs = [], indices = [];
+  const positions = [], uvs = [], indices = [], colors = [];
   for (const row of rowIndices) {
     for (const col of colIndices) {
-      positions.push(x0 + (col + 0.5) * size, cell(row, col), -y_top + (row + 0.5) * size);
+      const height = cell(row, col);
+      const shade = terrainShade(height, ground);
+      positions.push(x0 + (col + 0.5) * size, height, -y_top + (row + 0.5) * size);
+      colors.push(shade, shade, shade);
       uvs.push((col + 0.5) / cols, 1 - (row + 0.5) / rows);
     }
   }
@@ -110,6 +164,7 @@ function groundGeometry(model: Maquette, cell: ReturnType<typeof groundGrid>["ce
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
   geometry.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
@@ -118,6 +173,7 @@ function groundGeometry(model: Maquette, cell: ReturnType<typeof groundGrid>["ce
 function triangleGeometry(triangles: number[], ground: Ground, textured = false): BufferGeometry {
   const positions = new Float32Array(triangles.length);
   const uvs = [];
+  const colors = [];
   for (let i = 0; i < triangles.length; i += 3) {
     const x = triangles[i]!, y = triangles[i + 1]!;
     positions[i] = x;
@@ -125,11 +181,16 @@ function triangleGeometry(triangles: number[], ground: Ground, textured = false)
     positions[i + 2] = -y;
     if (textured) {
       uvs.push((x - ground.x0) / (ground.cols * ground.pixel_m), 1 - (ground.y_top - y) / (ground.rows * ground.pixel_m));
+      const shade = terrainShade(triangles[i + 2]! - ground.low_m, ground);
+      colors.push(shade, shade, shade);
     }
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-  if (textured) geometry.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+  if (textured) {
+    geometry.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+    geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+  }
   geometry.computeVertexNormals();
   return geometry;
 }
@@ -176,8 +237,8 @@ export function buildSite(model: Maquette, coarse: boolean) {
   }
 
   const group = new Group();
-  const texture = groundTexture(model);
-  const groundMaterial = new MeshLambertMaterial({ map: texture, side: DoubleSide });
+  const texture = groundTexture(model, grid.cell);
+  const groundMaterial = new MeshLambertMaterial({ map: texture, side: DoubleSide, vertexColors: true });
   const surface = new Mesh(groundGeometry(model, grid.cell, coarse), groundMaterial);
   surface.name = "Natural ground";
   group.add(surface);
@@ -260,13 +321,13 @@ export function buildSite(model: Maquette, coarse: boolean) {
   const bounds = new Box3().setFromPoints(framePoints);
   const center = bounds.getCenter(new Vector3());
   const size = bounds.getSize(new Vector3());
-  const lowerSide = new Vector3(1, 0.95, 1);
+  const lowerSide = new Vector3(1, 0.68, 1);
   let least = Infinity;
   for (const x of [-1, 1]) {
     for (const z of [1, -1]) {
       const elevation = grid.sample(center.x + x * size.x * 0.35, -center.z - z * size.z * 0.35);
       if (elevation < least) {
-        lowerSide.set(x * 0.7, 0.95, z);
+        lowerSide.set(x * 0.7, 0.68, z);
         least = elevation;
       }
     }

@@ -54,7 +54,7 @@ function completedAt(timestamp?: string | null): string | null {
 
 export class StudyResults {
   private readonly engine: StudyEngine;
-  private readonly listedFiles = new Set<string>();
+  private readonly listedFiles = new Map<string, number>();
 
   constructor(private readonly config: Config, private readonly store: Store) {
     this.engine = new StudyEngine(config.engineUrl);
@@ -90,7 +90,7 @@ export class StudyResults {
       table_counts: Object.fromEntries(Object.entries(tables).flatMap(([key, table]) => table ? [[key, table.length]] : [])),
       methodology: study.methodology?.trim() ? study.methodology : undefined,
     };
-    return { summary, scenario_id: selected, rules, tables, scenarioIds };
+    return { summary, scenario_id: selected, rules, tables, scenarioIds, generation: project.generation };
   }
 
   async get(input: GetStudyInput): Promise<GetStudy> {
@@ -100,7 +100,8 @@ export class StudyResults {
     const tracked = input.study_id ? this.store.lookupStudy({ study_id: input.study_id }) : undefined;
     const project = input.project_id ?? tracked?.project_id;
     if (project === undefined) throw new ToolError("Study not found in Faisabilis for ChatGPT. Use list_studies to find its ID.");
-    const { summary, scenario_id, rules, tables, scenarioIds } = await this.read(project, input.scenario_id, false, tracked);
+    const result = await this.read(project, input.scenario_id, false, tracked);
+    const { summary, scenario_id, rules, tables, generation } = result;
     const data: GetStudy = { summary, scenario_id };
     for (const section of input.sections ?? []) {
       if (section === "rules") data.rules = rules;
@@ -110,8 +111,8 @@ export class StudyResults {
       }
     }
     if (input.sections?.includes("files")) {
-      data.files = this.fileLinks(project, scenarioIds, summary.options, await this.engine.assets(project));
-      this.remember(data.files);
+      data.files = this.fileLinks(result, await this.engine.assets(project));
+      this.remember(data.files, generation);
     }
     return data;
   }
@@ -125,12 +126,13 @@ export class StudyResults {
 
   async panel(input: PanelStudyInput) {
     const project = input.project_id;
-    const { summary, scenario_id, rules, scenarioIds } = await this.read(project, input.scenario_id, true);
+    const result = await this.read(project, input.scenario_id, true);
+    const { summary, scenario_id, rules, generation } = result;
     const [assets, delivery] = await Promise.all([
       this.engine.assets(project).catch(() => []),
       scenario_id === undefined ? undefined : this.engine.maquette(project, scenario_id).catch(() => undefined),
     ]);
-    const files = this.fileLinks(project, scenarioIds, summary.options, assets);
+    const files = this.fileLinks(result, assets);
     const picture = delivery?.files?.find(({ kind }) => kind === "maquette_view_png");
     const pictureId = picture && maquettePngPath.exec(picture.download_url)?.[1];
     if (pictureId && scenario_id !== undefined) {
@@ -140,16 +142,16 @@ export class StudyResults {
       else files[previous] = file;
     }
     const maquette = maquetteSchema.safeParse(delivery?.maquette).data;
-    this.remember(files);
+    this.remember(files, generation);
     return { data: { summary, scenario_id, rules, files }, maquette };
   }
 
   async sourcePage({ project_id, doc, pdf_page, quote }: PanelSourcePageInput) {
-    const { rules } = await this.read(project_id);
+    const { rules, generation } = await this.read(project_id);
     const folded = foldDocumentName(doc);
-    const asset = (await this.engine.assets(project_id)).findLast(({ kind, meta }) => {
+    const asset = (await this.engine.assets(project_id)).findLast(({ kind, meta, generation: revision }) => {
       const hash = meta?.document_sha256;
-      return kind === "python_study_source_pdf" && hash && documentHash.test(hash)
+      return (revision == null || revision === generation) && kind === "python_study_source_pdf" && hash && documentHash.test(hash)
         && ((meta?.document_name && foldDocumentName(meta.document_name) === folded) || `${hash.toLowerCase()}.pdf` === folded);
     });
     const sha256 = asset?.meta?.document_sha256;
@@ -175,16 +177,18 @@ export class StudyResults {
     }
   }
 
-  private fileLinks(project: number, scenarioIds: number[], options: StudySummary["options"], assets: StudyAsset[]): StudyFile[] {
+  private fileLinks(result: { summary: StudySummary; scenarioIds: number[]; generation: number }, assets: StudyAsset[]): StudyFile[] {
+    const { summary: { project_id, options }, scenarioIds, generation } = result;
     const files = new Map<string, StudyFile>();
     for (const asset of assets) {
+      if (asset.generation != null && asset.generation !== generation) continue;
       const kind = studyFileKind.safeParse(asset.kind).data;
       if (kind === undefined) continue;
       const option = asset.meta?.scenario_id ?? scenarioIds[asset.meta?.study_index ?? -1];
       const scenario_id = kind === "electricity_grid_map_png" ? undefined : option;
       if (kind !== "electricity_grid_map_png" && !options.some((item) => item.scenario_id === scenario_id)) continue;
       // The engine lists oldest first. Retain the latest delivery for each option and file kind.
-      files.set(`${kind}/${scenario_id ?? "study"}`, { kind, scenario_id, url: this.fileUrl(project, asset.id) });
+      files.set(`${kind}/${scenario_id ?? "study"}`, { kind, scenario_id, url: this.fileUrl(project_id, asset.id) });
     }
     return [...files.values()];
   }
@@ -193,19 +197,20 @@ export class StudyResults {
     return new URL(`/files/studies/${project}/${id}`, this.config.publicUrl).href;
   }
 
-  private remember(files: StudyFile[]) {
-    for (const { url } of files) this.listedFiles.add(new URL(url).pathname);
+  private remember(files: StudyFile[], generation: number) {
+    for (const { url } of files) this.listedFiles.set(new URL(url).pathname, generation);
   }
 
   async file(request: Request, pathname: string): Promise<Response | undefined> {
     const matches = assetPath.exec(pathname);
     if (!matches) return undefined;
-    if (!this.listedFiles.has(pathname)) return new Response(null, { status: 404 });
+    const generation = this.listedFiles.get(pathname);
+    if (generation === undefined) return new Response(null, { status: 404 });
     const project = Number(matches[1]);
     const asset = Number(matches[2]);
     if (!Number.isSafeInteger(project) || !Number.isSafeInteger(asset)) return new Response(null, { status: 404 });
     try {
-      const response = await this.engine.file(project, asset);
+      const response = await this.engine.file(project, asset, generation);
       if (!response) return new Response(null, { status: 404 });
       const headers = new Headers({ "Cache-Control": "private, max-age=1800", "X-Content-Type-Options": "nosniff" });
       for (const key of ["Content-Type", "Content-Length", "Content-Disposition"] as const) {

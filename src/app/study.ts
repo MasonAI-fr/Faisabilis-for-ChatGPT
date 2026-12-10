@@ -6,11 +6,12 @@ import type { Maquette } from "../shared/maquette.js";
 import type { PanelStudy, ShowStudy, StudyChoice, StudyFile, StudyOption, StudyRule, StudySummary } from "../shared/study-results.js";
 import { createBudgetControl, optionContext } from "./budget.js";
 import { announce, element, toolMessage } from "./dom.js";
+import { createPictures } from "./pictures.js";
 import { createSources } from "./sources.js";
 import { createViewer } from "./viewer.js";
 
 type PanelMeta = { summary?: StudySummary; maquette?: Maquette; files?: StudyFile[]; studies?: StudyChoice[]; rules?: StudyRule[] };
-const studyViews = ["study", "sources"] as const;
+const studyViews = ["study", "sources", "pictures"] as const;
 
 const status = element("status");
 const chooser = element("study-list");
@@ -35,6 +36,7 @@ const figures = [
 const app = new App({ name: "Faisabilis study", version: "1.0.0" }, { availableDisplayModes: ["fullscreen"] });
 const openai = new OpenAIExtensions(app);
 const sources = createSources(app);
+const pictures = createPictures(app);
 let viewer: ReturnType<typeof createViewer>;
 let viewerProject: number | undefined;
 let viewerUnavailable = false;
@@ -170,6 +172,7 @@ function showFallback() {
   usingFallback = true;
   canvas.hidden = true;
   viewControls.hidden = true;
+  element("terrain-elevation").hidden = true;
   picture.hidden = true;
   announce(help, "");
   announce(modelStatus, fallbackUrl ? "Loading the study image…" : "The 3D view and study image are unavailable for this option.");
@@ -215,6 +218,8 @@ function renderModel(project: number, maquette: Maquette | undefined, file: Stud
         picture.hidden = true;
         picture.removeAttribute("src");
         viewControls.hidden = false;
+        element("elevation-range").textContent = `${number.format(maquette.ground.low_m)}–${number.format(maquette.ground.high_m)} m NGF`;
+        element("terrain-elevation").hidden = false;
         announce(help, "Drag to orbit. Scroll or pinch to zoom.");
         return;
       }
@@ -251,6 +256,7 @@ function renderStudy(
   renderFigures(option);
   budget.setStudy(summary, scenario);
   sources.setRules(summary.project_id, rules);
+  pictures.setFiles(summary.project_id, scenario, files);
   renderModel(summary.project_id, maquette, files.find(({ kind, scenario_id }) => kind === "maquette_view_png" && scenario_id === scenario), option);
   return option;
 }
