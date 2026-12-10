@@ -36,7 +36,7 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
 
   server.registerTool("get_study", {
     title: "Read a finished study",
-    description: `Use this when you need a finished study's outcome, options, cited rules or grid figures. Quote the rules as written and cite the document and PDF page. Say ‘the study estimates’ when reporting power figures. The grid operator must confirm capacity. ${openPanel}`,
+    description: `Use this when you need a finished study's outcome, programme figures or cited rules. Quote the rules as written and cite the document and PDF page. Say ‘the study estimates’ when reporting figures. For data center studies, say the grid operator must confirm capacity. ${openPanel}`,
     inputSchema: getStudyInput,
     outputSchema: getStudyOutput,
     annotations: readOnly,
@@ -48,7 +48,8 @@ export function registerStudyResults(server: McpServer, studies: StudyResults, p
       const rows = data[section];
       if (rows) data[section] = rows.map((row) => typeof row.value === "number" ? { ...row, value: roundModelFigure(row.value) } : row);
     }
-    return success({ ...data, panel }, `Finished Faisabilis study for ${data.summary.plot.commune ?? `project ${data.summary.project_id}`}. Grid capacity must be confirmed by the operator. ${openPanel}`);
+    const grid = data.summary.programme === undefined ? " Grid capacity must be confirmed by the operator." : "";
+    return success({ ...data, panel }, `Finished Faisabilis study for ${data.summary.plot.commune ?? `project ${data.summary.project_id}`}.${grid} ${openPanel}`);
   }));
 
   server.registerTool("show_study", {

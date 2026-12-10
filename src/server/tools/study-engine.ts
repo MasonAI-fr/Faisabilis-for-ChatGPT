@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { EngineError } from "../engine.js";
 import { cadastralId, runStatus } from "../../shared/contracts.js";
-import { optionFigures, pageHighlight, projectId, scenarioId, studyRow, type StudyFile } from "../../shared/study-results.js";
+import { optionFigures, pageHighlight, projectId, scenarioId, standardOptionFigures, studyRow, type StudyFile } from "../../shared/study-results.js";
 
 function omitEmpty(value: unknown): unknown {
   if (typeof value === "string") return value.trim() ? value : undefined;
@@ -29,6 +29,10 @@ const project = z.object({
   id: projectId,
   status: z.string(),
   generation: z.int(),
+  program: z.object({
+    construction_type: z.string().min(1).nullish(),
+    activity: z.object({ kind: z.string().min(1).nullish() }).nullish(),
+  }).nullish(),
   site_input: z.object({ parcel_id: cadastralId.nullish(), commune_insee: z.string().nullish() }).nullish(),
   site_resolution: z.object({
     parcels: z.array(z.object({
@@ -45,16 +49,25 @@ const project = z.object({
     agent_python_study: z.object({
       methodology: z.string().nullish(),
       regulatory_rows: rows,
-      scenarios: z.array(z.object({ data_center: dataCenter.nullish() })).nullish(),
+      scenarios: z.array(z.object({ data_center: dataCenter.nullish(), builds_nothing: z.boolean().nullish() })).nullish(),
       data_center: dataCenter.nullish(),
     }).nullish(),
   }).nullish(),
 });
 
-const scenarios = z.array(z.object({
+const scenario = z.object({
   id: scenarioId,
   name: z.string(),
+  status: z.string().optional(),
+});
+const dataCenterScenarios = z.array(scenario.extend({
   metrics: z.preprocess(omitEmpty, optionFigures.optional()),
+}));
+const standardScenarios = z.array(scenario.extend({
+  metrics: z.preprocess((value) => {
+    if (!value || typeof value !== "object") return undefined;
+    return Object.fromEntries(Object.entries(value).filter(([, metric]) => typeof metric === "number" && Number.isFinite(metric)));
+  }, standardOptionFigures.optional()),
 }));
 
 const runs = z.array(z.object({
@@ -118,8 +131,9 @@ export class StudyEngine {
     return this.json(`/feasibility/projects/${id}`, project, 120_000);
   }
 
-  scenarios(project: number) {
-    return this.json(`/feasibility/projects/${project}/scenarios`, scenarios);
+  scenarios(project: number, standard: boolean) {
+    const path = `/feasibility/projects/${project}/scenarios`;
+    return standard ? this.json(path, standardScenarios) : this.json(path, dataCenterScenarios);
   }
 
   runs(project: number) {

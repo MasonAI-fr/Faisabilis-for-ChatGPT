@@ -3,6 +3,7 @@ import { OpenAIExtensions } from "@openai/mcp-extensions/app";
 import "@openai/mcp-extensions/app/styles.css";
 import "./styles.css";
 import type { Maquette } from "../shared/maquette.js";
+import { studyOptionForModel } from "../shared/study-presentation.js";
 import type { PanelStudy, ShowStudy, StudyFile, StudyOption, StudySummary } from "../shared/study-results.js";
 import { createBudgetControl, optionContext } from "./budget.js";
 import { announce, element, parcelName, toolMessage } from "./dom.js";
@@ -29,10 +30,23 @@ const help = element("model-help");
 const viewControls = element("view-controls");
 const colorPreference = matchMedia("(prefers-color-scheme: dark)");
 const number = new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 2 });
-const figures = [
+const dataCenterFigures = [
   ["it_power_mw", "IT power", "MW"], ["total_power_mw", "Total power", "MW"],
   ["grid_request_mva", "Grid request", "MVA"], ["connection_voltage_kv", "Voltage", "kV"],
   ["data_floors", "Data floors", ""], ["height_m", "Height", "m"],
+] as const;
+const standardFigures = [
+  ["sdp_m2", "Floor area", "m²"], ["units", "Homes", ""],
+  ["levels", "Levels", ""], ["floors", "Levels", ""],
+  ["height_m", "Height", "m"], ["footprint_m2", "Footprint", "m²"],
+  ["parking_spaces", "Parking spaces", ""], ["footprint_pct", "Footprint share", "%"],
+  ["shab_m2", "Living area", "m²"], ["collective_units", "Flats", ""],
+  ["houses_count", "Houses", ""], ["hotel_room_count", "Hotel rooms", ""],
+  ["parking_spaces_outdoor", "Outdoor parking", ""], ["parking_spaces_covered", "Covered parking", ""],
+  ["parking_underground_spaces", "Underground parking", ""], ["parking_spaces_required_min", "Required parking", ""],
+  ["parking_spaces_allowed_max", "Parking limit", ""], ["bicycle_spaces", "Bike spaces", ""],
+  ["bicycle_area_m2", "Bike parking area", "m²"], ["green_area_m2", "Green area", "m²"],
+  ["full_ground_area_m2", "Open ground", "m²"],
 ] as const;
 
 const app = new App({ name: "Faisabilis study", version: "1.0.0" }, { availableDisplayModes: ["fullscreen"] });
@@ -91,7 +105,7 @@ function labeledValue(label: string, value: string | Node): HTMLDivElement {
   return pair;
 }
 
-function renderHeader({ project_id, plot, outcome }: StudySummary) {
+function renderHeader({ project_id, plot, outcome, programme }: StudySummary) {
   element("commune").textContent = plot.commune ?? plot.insee ?? `Project ${project_id}`;
   const badge = element("outcome");
   badge.dataset.outcome = outcome;
@@ -118,6 +132,7 @@ function renderHeader({ project_id, plot, outcome }: StudySummary) {
   }
   if (plot.area_m2 !== undefined) details.append(labeledValue("Area", `${number.format(plot.area_m2)} m²`));
   if (plot.zone?.label) details.append(labeledValue("Zone", plot.zone.label));
+  if (programme) details.append(labeledValue("Programme", programme.replaceAll("_", " ")));
 }
 
 function renderTabs(summary: StudySummary) {
@@ -147,13 +162,14 @@ function renderTabs(summary: StudySummary) {
   optionTabs.hidden = choices.length === 0;
 }
 
-function renderFigures(option: StudyOption | undefined) {
+function renderFigures(option: StudyOption | undefined, standard: boolean) {
   const values = element("figures");
   values.replaceChildren();
-  for (const [key, label, unit] of figures) {
+  for (const [key, label, unit] of standard ? standardFigures : dataCenterFigures) {
+    if (key === "floors" && option?.levels !== undefined) continue;
     const raw = option?.[key];
     if (raw === undefined) {
-      values.append(labeledValue(label, "—"));
+      if (!standard) values.append(labeledValue(label, "—"));
       continue;
     }
     const value = document.createDocumentFragment();
@@ -165,6 +181,7 @@ function renderFigures(option: StudyOption | undefined) {
     }
     values.append(labeledValue(label, value));
   }
+  values.hidden = values.childElementCount === 0;
 }
 
 function updateTheme() {
@@ -256,8 +273,10 @@ function renderStudy({ summary, scenario_id: scenario, files, rules = [], readin
   if (scenario !== undefined) tabPanel.setAttribute("aria-labelledby", `option-${scenario}`);
   else tabPanel.removeAttribute("aria-labelledby");
   const option = summary.options.find(({ scenario_id }) => scenario_id === scenario);
-  renderFigures(option);
-  budget.setStudy(summary, scenario);
+  const standard = summary.programme !== undefined;
+  renderFigures(option, standard);
+  element("power-budget").hidden = standard;
+  budget.setStudy(standard ? undefined : summary, scenario);
   sources.setRules(summary.project_id, rules);
   pictures.setFiles(summary.project_id, scenario, files);
   renderReading(summary, option, reading);
@@ -307,7 +326,9 @@ async function select(project_id: number, scenario_id?: number, fromBudget = fal
     }
     const option = renderStudy(data, (result._meta as PanelMeta | undefined)?.maquette);
     if (option && !fromBudget && !budget.hasDecision()) {
-      publishContext(`Selected ${option.name} in the Faisabilis study for project ${project_id}.`, { project_id, ...optionContext(option) });
+      const programme = data.summary.programme;
+      const context = programme === undefined ? optionContext(option) : { programme, ...studyOptionForModel(option) };
+      publishContext(`Selected ${option.name} in the Faisabilis study for project ${project_id}.`, { project_id, ...context });
     }
   } catch {
     if (request === requestNumber) announce(feedback, "This option could not be loaded. Try selecting it again.");

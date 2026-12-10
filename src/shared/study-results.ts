@@ -12,7 +12,7 @@ export const tableSections = z.enum([
 const studySection = z.enum(["summary", "rules", ...tableSections.options, "files"]);
 
 export const getStudyInput = z.strictObject({
-  project_id: projectId.optional().describe("Project ID from launch_study. Use in place of study_id."),
+  project_id: projectId.optional().describe("Project ID of a finished study. Use in place of study_id."),
   study_id: studyId.optional().describe("Study ID from launch_study or list_studies."),
   sections: z.array(studySection).optional().describe("Sections to include. Summary is always returned."),
   scenario_id: scenarioId.optional().describe("Use this option's tables when present."),
@@ -62,13 +62,36 @@ export const optionFigures = z.object({
   first_phase_it_mw: z.number().optional(),
   recoverable_heat_mw: z.number().optional(),
 });
-const studyOption = optionFigures.extend({ scenario_id: scenarioId, name: z.string() });
+const figure = z.number().optional();
+export const standardOptionFigures = optionFigures.pick({ height_m: true, footprint_pct: true }).extend({
+  sdp_m2: figure.describe("Floor area (surface de plancher) in square metres."),
+  shab_m2: figure.describe("Living area (surface habitable) in square metres."),
+  units: figure.describe("Total homes reported by the scenario."),
+  collective_units: figure.describe("Homes in collective housing."),
+  houses_count: figure.describe("Individual houses."),
+  hotel_room_count: figure.describe("Hotel rooms."),
+  levels: figure,
+  floors: figure,
+  footprint_m2: figure,
+  green_area_m2: figure,
+  full_ground_area_m2: figure,
+  parking_spaces: figure,
+  parking_spaces_outdoor: figure,
+  parking_spaces_covered: figure,
+  parking_underground_spaces: figure,
+  parking_spaces_required_min: figure,
+  parking_spaces_allowed_max: figure,
+  bicycle_spaces: figure,
+  bicycle_area_m2: figure,
+});
+const studyOption = optionFigures.extend({ ...standardOptionFigures.shape, scenario_id: scenarioId, name: z.string() });
 const resultPlot = plotSchema.pick({ commune: true, insee: true, cadastral_ids: true, area_m2: true, zone: true })
   .partial({ commune: true, insee: true });
 
 const studySummary = z.object({
   project_id: projectId,
   study_id: studyId.optional(),
+  programme: text.describe("Engine programme for standard studies, for example collective_housing."),
   plot: resultPlot,
   finished_at: z.iso.datetime().nullable(),
   outcome: z.enum(["buildable", "no_capacity"]),

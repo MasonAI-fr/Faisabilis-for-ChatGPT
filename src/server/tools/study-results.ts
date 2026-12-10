@@ -45,6 +45,13 @@ function studyTables(study?: DataCenterTables | null, option?: DataCenterTables 
   };
 }
 
+function standardProgramme(program: StudyProject["program"]): string | undefined {
+  const type = program?.construction_type;
+  const programme = type === "activity_zone" ? program?.activity?.kind ?? type : type;
+  // Older study responses omit the programme and used the data center summary.
+  return programme === "data_center" ? undefined : programme ?? undefined;
+}
+
 function completedAt(timestamp?: string | null): string | null {
   if (!timestamp) return null;
   // The loopback engine can omit the UTC designator.
@@ -74,21 +81,30 @@ export class StudyResults {
 
   private async read(id: number, scenario?: number, firstOption = false, tracked?: TrackedStudy) {
     const { project, study, delivered } = await this.finishedProject(id);
-    const options = (await this.engine.scenarios(id)).map(({ id, name, metrics }) => ({ scenario_id: id, name, ...metrics }));
+    const programme = standardProgramme(project.program);
+    const standard = programme !== undefined;
+    const scenarios = await this.engine.scenarios(id, standard);
+    const options: StudySummary["options"] = scenarios.map(({ id, name, metrics }) => ({ scenario_id: id, name, ...metrics }));
     const selected = scenario ?? (firstOption ? options[0]?.scenario_id : undefined);
     if (selected !== undefined && !options.some(({ scenario_id }) => scenario_id === selected)) {
       throw new ToolError("That option does not belong to this study. Open the study to see its available options.");
     }
     const scenarioIds = project.validation?.agent_python_scenario_ids ?? [];
     const sheet = selected === undefined ? undefined : study.scenarios?.[scenarioIds.indexOf(selected)];
-    const tables = studyTables(study.data_center, sheet?.data_center);
+    const tables = standard ? studyTables() : studyTables(study.data_center, sheet?.data_center);
     const rules = study.regulatory_rows ?? [];
+    const buildable = standard
+      ? scenarios.some(({ id, status, metrics }) => status === "valid"
+        && study.scenarios?.[scenarioIds.indexOf(id)]?.builds_nothing !== true
+        && (metrics?.sdp_m2 === undefined || metrics.sdp_m2 > 0))
+      : options.some(({ it_power_mw }) => it_power_mw !== undefined && it_power_mw > 0);
     const summary: StudySummary = {
       project_id: id,
       study_id: tracked?.study_id,
+      ...(standard ? { programme } : {}),
       plot: studyPlot(project, tracked && this.store.quote(tracked.quote_id)),
       finished_at: completedAt(delivered?.completed_at),
-      outcome: options.some(({ it_power_mw }) => it_power_mw !== undefined && it_power_mw > 0) ? "buildable" : "no_capacity",
+      outcome: buildable ? "buildable" : "no_capacity",
       options,
       rule_count: rules.length,
       table_counts: Object.fromEntries(Object.entries(tables).flatMap(([key, table]) => table ? [[key, table.length]] : [])),

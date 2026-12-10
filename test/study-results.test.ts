@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -279,4 +279,84 @@ test("study tools keep engine citations, empty option tables and panel-only geom
 
   progress = 99;
   assert.equal((await call("get_study", { project_id: 7 })).isError, true);
+});
+
+test("a recorded standard study keeps the engine's programme, figures, sources and panel assets", async (t) => {
+  // Preserve the recorded figures and option ordering. Identifiers, citations and drawings are stand-ins.
+  const recorded = JSON.parse(await readFile(new URL("./fixtures/standard-study.json", import.meta.url), "utf8"));
+  const projectId = recorded.project.id;
+  const scenarioId = recorded.scenarios[0].id;
+  const path = `/feasibility/projects/${projectId}`;
+  const citation = recorded.project.validation.agent_python_study.regulatory_rows[0].citations[0];
+  const hash = recorded.assets.find(({ kind }: { kind: string }) => kind === "python_study_source_pdf").meta.document_sha256;
+  const scenarios = structuredClone(recorded.scenarios);
+  scenarios[0].metrics.it_power_mw = 20;
+  scenarios[0].metrics.grid_request_mva = 25;
+  const paths = new Map<string, object>([
+    [path, recorded.project], [`${path}/runs`, recorded.runs], [`${path}/scenarios`, scenarios],
+    [`${path}/assets`, recorded.assets], [`${path}/maquette?scenario=${scenarioId}`, recorded.maquette],
+  ]);
+  const picture = recorded.assets.find(({ kind }: { kind: string }) => kind === "plan_png");
+  const engine = createServer((req, res) => {
+    const source = new URL(req.url ?? "/", "http://localhost");
+    res.setHeader("Content-Type", "application/json");
+    if (source.pathname === `/feasibility/documents/${hash}/page/${citation.pdf_page}`) {
+      assert.equal(source.searchParams.get("quote"), citation.quote);
+      return res.end(JSON.stringify(recorded.page));
+    }
+    if (source.pathname === `/downloads/assets/${picture.id}`) {
+      return res.setHeader("Content-Type", "image/png").end("synthetic plan");
+    }
+    const value = paths.get(req.url ?? "");
+    if (value === undefined) return res.writeHead(404).end();
+    res.end(JSON.stringify(value));
+  });
+  const dir = await mkdtemp(join(tmpdir(), "faisabilis-standard-study-"));
+  const { http, store } = createFaisabilisServer(readConfig({ ENGINE_URL: await listen(engine), DATA_DIR: dir, PUBLIC_URL: "https://study.example.test/mcp" }));
+  const origin = await listen(http);
+  t.after(async () => {
+    await Promise.all([close(http), close(engine)]);
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const rpc = studyRpc(origin);
+  const call = (name: string, args: object): Promise<CallToolResult> => rpc("tools/call", { name, arguments: args });
+
+  const result = await call("get_study", { project_id: projectId, sections: ["rules", "files", "power", "operator_request"] });
+  const study = getStudyOutput.parse(result.structuredContent);
+  assert.equal(study.summary.programme, "collective_housing");
+  assert.equal(study.summary.outcome, "buildable");
+  assert.deepEqual(study.summary.options, recorded.modelOptions);
+  assert.equal(study.power, undefined);
+  assert.equal(study.operator_request, undefined);
+  assert.doesNotMatch(assertPanelGuidance(result), /grid capacity/i);
+  assert.deepEqual(study.rules?.[0]?.citations, [citation]);
+
+  const shown = await call("show_study", { project_id: projectId });
+  const panel = await call("panel_study", { project_id: projectId, scenario_id: scenarioId });
+  const data = panelStudyOutput.parse(panel.structuredContent);
+  const exact = recorded.scenarios.map(({ id, name, metrics }: { id: number; name: string; metrics: Record<string, number> }) =>
+    ({ scenario_id: id, name, ...metrics }));
+  assert.deepEqual(data.summary.options, exact);
+  assert.deepEqual(shown._meta?.summary, data.summary);
+  assert.deepEqual(shown._meta?.rules, study.rules);
+  assert.deepEqual(shown._meta?.maquette, recorded.maquette.maquette);
+  assert.deepEqual(panel._meta?.maquette, recorded.maquette.maquette);
+  assert.deepEqual(study.files, data.files);
+  const plan = data.files.find(({ kind }) => kind === "plan_png");
+  assert.ok(plan);
+  const response = await fetch(`${origin}${new URL(plan.url).pathname}`);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Content-Type"), "image/png");
+
+  const source = await call("panel_source_page", { project_id: projectId, ...citation });
+  assert.deepEqual(panelSourcePageOutput.parse(source.structuredContent), {
+    doc: citation.doc, pdf_page: citation.pdf_page, width: recorded.page.width,
+    height: recorded.page.height, highlights: recorded.page.highlights,
+  });
+  assert.equal(source._meta?.image, recorded.page.image);
+
+  for (const sheet of recorded.project.validation.agent_python_study.scenarios) sheet.builds_nothing = true;
+  const noCapacity = getStudyOutput.parse((await call("get_study", { project_id: projectId })).structuredContent);
+  assert.equal(noCapacity.summary.outcome, "no_capacity");
 });

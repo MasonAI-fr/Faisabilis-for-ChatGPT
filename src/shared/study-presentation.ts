@@ -8,11 +8,15 @@ export function roundModelFigure(value: number): number {
   return rounded === 0 && value !== 0 ? Number(value.toPrecision(2)) : rounded;
 }
 
+export function studyOptionForModel(option: StudyOption): StudyOption {
+  return Object.fromEntries(
+    Object.entries(option).map(([key, value]) => [key, typeof value === "number" ? roundModelFigure(value) : value]),
+  ) as StudyOption;
+}
+
 export function studySummaryForModel(summary: StudySummary): StudySummary {
   const plot = { ...summary.plot };
   if (plot.area_m2 !== undefined) plot.area_m2 = roundModelFigure(plot.area_m2);
-  const options = summary.options.map((option) => Object.fromEntries(
-    Object.entries(option).map(([key, value]) => [key, typeof value === "number" ? roundModelFigure(value) : value]),
-  ) as StudyOption);
+  const options = summary.options.map(studyOptionForModel);
   return { ...summary, plot, options };
 }
